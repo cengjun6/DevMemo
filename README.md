@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/icons/windows/PNG/DevMemo_128x128.png" alt="DevMemo Logo" width="96" height="96" />
+<img src="./assets/banner/DevMemo_Banner_Character_2.35x1.png" alt="DevMemo · 开发备忘录" width="100%" />
 
 # DevMemo · 开发备忘录
 
@@ -82,7 +82,7 @@ npm run package:all
 
 ```text
 dev-memo/
-├── assets/          # 应用全套 Windows 品牌图标资产（.ico / 多尺寸 .png）
+├── assets/          # 应用品牌图标资产（.ico / 多尺寸 .png）与 README 宣传横图
 ├── docs/            # 高层架构设计、标准术语库与各版本迭代设计文档
 ├── electron/        # Electron 主进程、预加载桥接、SQLite/附件/备份/窗口服务
 ├── installer/       # C# 零第三方依赖 Windows 图形安装器与独立卸载器源码
