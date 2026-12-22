@@ -1,0 +1,16 @@
+node_modules/
+dist/
+electron-dist/
+release-build/
+data/
+*.db
+*.db.tmp*
+*.log
+.env
+.env.*
+.tmp/
+.npm-cache/
+.electron-cache/
+.DS_Store
+Thumbs.db
+
