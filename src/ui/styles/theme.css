@@ -115,6 +115,7 @@
   --fs-note-body: 14px;
   --note-line-height: 22px;
   --fs-note-meta: 11.5px;
+  --note-tail-width: 182px;
 }
 
 :root[data-font-size='small'] {
@@ -127,6 +128,7 @@
   --fs-note-body: 12.5px;
   --note-line-height: 20px;
   --fs-note-meta: 10.5px;
+  --note-tail-width: 172px;
 }
 
 :root[data-font-size='large'] {
@@ -139,6 +141,7 @@
   --fs-note-body: 16px;
   --note-line-height: 26px;
   --fs-note-meta: 13px;
+  --note-tail-width: 200px;
 }
 
 /* Recycle bin monochrome accent overrides (R14) */

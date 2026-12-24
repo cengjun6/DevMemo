@@ -4,12 +4,11 @@ export type SortOrder = 'asc' | 'desc';
 export type ProjectSortBy = 'manual' | 'created_at' | 'updated_at' | 'title';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type SyncStatus = 'local' | 'dirty' | 'synced';
-export type ExportFormat = 'md' | 'json' | 'html';
 export type FontSizeScale = 'small' | 'medium' | 'large';
 export type ProjectOpenTabMode = 'always_todo' | 'last_visited';
 export type WindowMode = 'main' | 'detached';
 
-export const APP_VERSION = 'version_1.0.0-a';
+export const APP_VERSION = 'version_1.1.0-b';
 export const APP_WINDOW_TITLE = `DevMemo · 开发备忘录 ${APP_VERSION}`;
 export const CURRENT_DB_SCHEMA_VERSION = 2;
 
@@ -47,7 +46,7 @@ export interface TodoItem {
   id: string;
   projectId: string;
   parentId: string | null;
-  depth: 1 | 2 | 3;
+  depth: number;
   content: string;
   isCompleted: boolean;
   completedAt: number | null;
@@ -78,6 +77,25 @@ export interface TodoTreeNode extends TodoItem {
   allChildrenCompleted: boolean;
 }
 
+export interface GroupedTodoTree {
+  incomplete: TodoTreeNode[];
+  completed: TodoTreeNode[];
+  showCompletedDivider: boolean;
+  completedRootCount: number;
+  totalCount: number;
+  incompleteCount: number;
+  completedCount: number;
+}
+
+export interface TodoSearchResult {
+  incomplete: TodoTreeNode[];
+  completed: TodoTreeNode[];
+  matchedTodoIds: string[];
+  totalMatchedCount: number;
+  completedRootCount: number;
+  showCompletedDivider: boolean;
+}
+
 export interface NoteParagraph {
   id: string;
   projectId: string;
@@ -103,6 +121,7 @@ export interface AppSettings {
   uiFontSize: FontSizeScale;
   projectOpenTabMode: ProjectOpenTabMode;
   noteHoverHighlight: boolean;
+  autoCheckUpdates: boolean;
 }
 
 export const APP_SETTING_KEYS = {
@@ -116,6 +135,7 @@ export const APP_SETTING_KEYS = {
   UI_FONT_SIZE: 'ui.font_size',
   PROJECT_OPEN_TAB_MODE: 'project.open_tab_mode',
   NOTE_HOVER_HIGHLIGHT: 'note.hover_highlight',
+  UPDATE_AUTO_CHECK: 'update.auto_check',
 } as const;
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -129,6 +149,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   uiFontSize: 'medium',
   projectOpenTabMode: 'always_todo',
   noteHoverHighlight: true,
+  autoCheckUpdates: true,
 };
 
 export interface DeletedProjectEntry {
@@ -151,10 +172,19 @@ export interface DeletedNoteEntry {
   deletedAt: number;
 }
 
+export interface DeletedAttachmentEntry {
+  attachment: TodoAttachment;
+  projectTitle: string;
+  todoContent: string;
+  todoDeleted: boolean;
+  deletedAt: number;
+}
+
 export interface RecycleBinSnapshot {
   projects: DeletedProjectEntry[];
   todos: DeletedTodoEntry[];
   notes: DeletedNoteEntry[];
+  attachments: DeletedAttachmentEntry[];
 }
 
 export interface DataBackupResult {
@@ -182,7 +212,7 @@ export interface ClipboardImageData {
 
 export interface DataChangedEvent {
   scope: 'projects' | 'projectData' | 'settings' | 'profile' | 'recycleBin' | 'all';
-  projectId?: string;
+  projectId?: string | null;
 }
 
 export interface OpenDetachedWindowResult {
@@ -208,6 +238,7 @@ export interface StoragePathsInfo {
 }
 
 export type UpdateCheckStatus = 'reserved' | 'up_to_date' | 'available' | 'error';
+export type UpdateDownloadStatus = 'downloading' | 'completed' | 'canceled' | 'error';
 
 export interface UpdateCheckResult {
   status: UpdateCheckStatus;
@@ -216,27 +247,58 @@ export interface UpdateCheckResult {
   repoUrl: string | null;
   latestVersion?: string;
   downloadUrl?: string;
+  releaseUrl?: string;
+  releaseNotes?: string;
+  assetName?: string;
+  assetSize?: number;
   message: string;
   checkedAt: number;
 }
 
-export interface ExportResult {
-  canceled: boolean;
-  filePath?: string;
-  assetsDir?: string;
-  copiedAssetCount?: number;
-  error?: string;
+export interface UpdateDownloadProgressEvent {
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  status: UpdateDownloadStatus;
+  message: string | null;
 }
 
-export interface ExportAttachmentAsset {
-  attachmentId: string;
+export interface UpdateDownloadResult {
+  canceled: boolean;
+  filePath: string | null;
+  fileName: string | null;
+  fileSize: number | null;
+}
+
+export interface DiagnosticLogEntryInput {
+  level: string;
+  source: string;
+  message: string;
+  timestamp?: number | null;
+}
+
+export interface DiagnosticLogReport {
+  sessionId: string;
+  startedAt: number;
+  endedAt: number;
+  entryCount: number;
+  filePath: string;
   fileName: string;
-  relativePath: string;
-  mimeType: string;
-  /** Used when exporting Markdown with a sibling _assets directory */
-  exportFileName: string;
-  /** Used when exporting standalone HTML with inline data URIs */
-  dataUrl?: string;
+  summaryPreview: string;
+  issueUrl: string;
+}
+
+export interface LogCollectionState {
+  enabled: boolean;
+  startedAt: number | null;
+  entryCount: number;
+  lastReport: DiagnosticLogReport | null;
+}
+
+export interface ExportDiagnosticLogResult {
+  canceled: boolean;
+  filePath: string | null;
+  error: string | null;
 }
 
 export function clampLeftPaneRatio(ratio: number): number {
@@ -273,13 +335,4 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-export function buildMediaUrl(relativePath: string): string {
-  const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
-  const encoded = normalized
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  return `devmemo-media://asset/${encoded}`;
 }

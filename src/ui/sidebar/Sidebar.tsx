@@ -6,12 +6,11 @@ import {
   ArrowUpAZ,
   CheckSquare,
   ExternalLink,
-  FileCode,
-  FileJson,
   FileText,
   Folder,
   FolderPlus,
   GripVertical,
+  Image as ImageIcon,
   Layers,
   LogOut,
   Pencil,
@@ -31,7 +30,7 @@ import { ContextMenu, type ContextMenuItem } from '../modals/ContextMenu';
 import { ProjectDescriptionModal } from '../modals/ProjectDescriptionModal';
 import type { RecycleBinCategory, RecycleBinFilter } from '../workspace/RecycleBinWorkspace';
 
-const LONG_PRESS_DELAY_MS = 100;
+const LONG_PRESS_DELAY_MS = 300;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 6;
 const SIDEBAR_LIST_GAP_PX = 6;
 const AUTO_SCROLL_EDGE_PX = 36;
@@ -111,7 +110,6 @@ export function Sidebar({
     settings,
     updateSettings,
     profile,
-    exportProject,
     updateProject,
     reorderProjects,
     deleteProject,
@@ -120,6 +118,7 @@ export function Sidebar({
     setRecycleBinMode,
     recycleBin,
     recycleBinCount,
+    logCollectionState,
   } = useAppState();
 
   const [menuState, setMenuState] = useState<{
@@ -323,6 +322,7 @@ export function Sidebar({
 
   const startDragSession = useCallback(
     (project: ProjectWithStats, startY: number) => {
+      if (project.isPinned) return;
       const listEl = listRef.current;
       const draggedEl = cardRefs.current.get(project.id);
       if (!listEl || !draggedEl) return;
@@ -482,8 +482,20 @@ export function Sidebar({
         });
       }
     }
+    for (const entry of recycleBin.attachments) {
+      const existing = map.get(entry.attachment.projectId);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(entry.attachment.projectId, {
+          projectId: entry.attachment.projectId,
+          title: entry.projectTitle,
+          count: 1,
+        });
+      }
+    }
     return Array.from(map.values()).sort((a, b) => a.title.localeCompare(b.title));
-  }, [recycleBin.todos, recycleBin.notes]);
+  }, [recycleBin.todos, recycleBin.notes, recycleBin.attachments]);
 
   useEffect(() => {
     if (
@@ -510,7 +522,9 @@ export function Sidebar({
     e: React.PointerEvent<HTMLDivElement>,
     project: ProjectWithStats,
   ) => {
-    if (e.button !== 0 || renamingId === project.id || isRecycleBinMode) return;
+    if (e.button !== 0 || renamingId === project.id || isRecycleBinMode || project.isPinned) {
+      return;
+    }
     cancelPendingPress();
     const startX = e.clientX;
     const startY = e.clientY;
@@ -528,6 +542,20 @@ export function Sidebar({
       startY,
       timerId,
     };
+  };
+
+  const handleDragHandlePointerDown = (
+    e: React.PointerEvent<HTMLSpanElement>,
+    project: ProjectWithStats,
+  ) => {
+    if (e.button !== 0 || renamingId === project.id || isRecycleBinMode || project.isPinned) {
+      return;
+    }
+    e.stopPropagation();
+    cancelPendingPress();
+    hidePopoverNow();
+    setMenuState(null);
+    startDragSession(project, e.clientY);
   };
 
   const handleSortByChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -610,36 +638,6 @@ export function Sidebar({
         onSelect: () => startRename(project),
       },
       {
-        id: 'sep-1',
-        label: '',
-        separator: true,
-        onSelect: () => {},
-      },
-      {
-        id: 'export-md',
-        label: '导出为 Markdown (.md)',
-        icon: <FileText size={15} />,
-        onSelect: () => {
-          void exportProject(project.id, 'md');
-        },
-      },
-      {
-        id: 'export-json',
-        label: '导出为 JSON (.json)',
-        icon: <FileJson size={15} />,
-        onSelect: () => {
-          void exportProject(project.id, 'json');
-        },
-      },
-      {
-        id: 'export-html',
-        label: '导出为 HTML (.html)',
-        icon: <FileCode size={15} />,
-        onSelect: () => {
-          void exportProject(project.id, 'html');
-        },
-      },
-      {
         id: 'sep-2',
         label: '',
         separator: true,
@@ -710,12 +708,15 @@ export function Sidebar({
 
         <button
           type="button"
-          className="icon-btn"
+          className="icon-btn settings-btn-wrap"
           onClick={onOpenSettings}
-          title="软件设置"
+          title={logCollectionState.enabled ? '软件设置（日志采集中）' : '软件设置'}
           aria-label="打开软件设置"
         >
           <Settings size={17} />
+          {logCollectionState.enabled && (
+            <span className="settings-diag-dot" aria-label="日志采集中" />
+          )}
         </button>
       </div>
     </div>
@@ -746,6 +747,12 @@ export function Sidebar({
         label: '已删除的笔记',
         count: recycleBin.notes.length,
         icon: <FileText size={14} />,
+      },
+      {
+        id: 'attachments',
+        label: '已删除的图片',
+        count: recycleBin.attachments.length,
+        icon: <ImageIcon size={14} />,
       },
     ];
 
@@ -996,7 +1003,11 @@ export function Sidebar({
                   hidePopoverNow();
                   setMenuState({ x: e.clientX, y: e.clientY, project });
                 }}
-                title="点击切换项目 · 按住 0.1 秒可拖拽排序 · 右键管理与导出"
+                title={
+                  project.isPinned
+                    ? '置顶项目按添加置顶先后顺序排列（不可拖拽）· 右键管理项目'
+                    : '点击切换项目 · 拖动左侧标识或按住 0.3 秒排序 · 右键管理项目'
+                }
               >
                 <div className="project-card-top">
                   <div
@@ -1005,8 +1016,24 @@ export function Sidebar({
                     onMouseMove={() => showPopoverForProject(project)}
                     onMouseLeave={scheduleHidePopover}
                   >
-                    {project.isPinned && (
-                      <Pin size={13} className="project-pin-icon" aria-label="已置顶" />
+                    {project.isPinned ? (
+                      <span
+                        className="project-leading-icon is-pinned"
+                        aria-label="已置顶（不可拖拽）"
+                        title="已置顶，按添加置顶先后顺序固定排列"
+                      >
+                        <Pin size={13} className="project-pin-icon" />
+                      </span>
+                    ) : (
+                      <span
+                        className="project-leading-icon project-drag-handle"
+                        aria-label="拖拽排序"
+                        title="按住立即拖拽排序"
+                        onPointerDown={(e) => handleDragHandlePointerDown(e, project)}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <GripVertical size={13} />
+                      </span>
                     )}
                     <span className="project-card-title">{project.title}</span>
                   </div>

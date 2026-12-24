@@ -14,7 +14,9 @@ import {
   clampLeftPaneRatio,
   type AppSettings,
   type DataChangedEvent,
-  type ExportFormat,
+  type DiagnosticLogReport,
+  type ExportDiagnosticLogResult,
+  type LogCollectionState,
   type NoteParagraph,
   type ProjectWithStats,
   type RecycleBinSnapshot,
@@ -22,11 +24,13 @@ import {
   type TodoAttachment,
   type TodoItem,
   type UpdateCheckResult,
+  type UpdateDownloadProgressEvent,
+  type UpdateDownloadResult,
   type UserProfile,
   type WindowMode,
   type WorkspaceTab,
 } from '../../domain/models/types';
-import { sortProjects } from '../../domain/services/projectSorter';
+import { attachDiagnosticsCollector } from '../../utils/diagnosticsCollector';
 import { usePlatform } from './PlatformContext';
 
 export interface ToastItem {
@@ -44,6 +48,14 @@ const EMPTY_RECYCLE_BIN: RecycleBinSnapshot = {
   projects: [],
   todos: [],
   notes: [],
+  attachments: [],
+};
+
+const EMPTY_LOG_COLLECTION_STATE: LogCollectionState = {
+  enabled: false,
+  startedAt: null,
+  entryCount: 0,
+  lastReport: null,
 };
 
 interface InitialWindowParams {
@@ -57,7 +69,7 @@ function parseInitialWindowParams(): InitialWindowParams {
     return { windowMode: 'main', projectId: null, tab: null };
   }
   const params = new URLSearchParams(window.location.search);
-  const rawMode = params.get('window');
+  const rawMode = params.get('window') ?? params.get('mode');
   const windowMode: WindowMode = rawMode === 'detached' ? 'detached' : 'main';
   const projectId = params.get('projectId') || null;
   const rawTab = params.get('tab');
@@ -92,9 +104,11 @@ interface AppStateContextValue {
   restoreProject(id: string): Promise<void>;
   restoreTodo(id: string): Promise<void>;
   restoreNoteParagraph(id: string): Promise<void>;
+  restoreAttachment(id: string): Promise<void>;
   purgeProject(id: string): Promise<void>;
   purgeTodo(id: string): Promise<void>;
   purgeNoteParagraph(id: string): Promise<void>;
+  purgeAttachment(id: string): Promise<void>;
   emptyRecycleBin(): Promise<void>;
 
   showToast(message: string, type?: ToastItem['type']): void;
@@ -144,11 +158,23 @@ interface AppStateContextValue {
   updateSettings(patch: Partial<AppSettings>): Promise<void>;
   setLocalLeftPaneRatio(ratio: number): void;
   updateProfileDisplayName(displayName: string): Promise<void>;
-  exportProject(projectId: string, format: ExportFormat): Promise<void>;
 
   exportAllData(): Promise<void>;
   importAllData(): Promise<void>;
-  checkForUpdates(): Promise<UpdateCheckResult>;
+  latestUpdate: UpdateCheckResult | null;
+  updateDownloadProgress: UpdateDownloadProgressEvent | null;
+  downloadedUpdate: UpdateDownloadResult | null;
+  checkForUpdates(options?: { silent?: boolean }): Promise<UpdateCheckResult>;
+  downloadUpdate(downloadUrl: string, assetName: string): Promise<UpdateDownloadResult | null>;
+  cancelUpdateDownload(): Promise<void>;
+  installDownloadedUpdate(installerPath: string): Promise<void>;
+  openExternalUrl(url: string): Promise<void>;
+  logCollectionState: LogCollectionState;
+  startLogCollection(): Promise<LogCollectionState | null>;
+  stopLogCollection(): Promise<DiagnosticLogReport | null>;
+  openDiagnosticIssue(issueUrl?: string): Promise<void>;
+  revealDiagnosticLog(filePath?: string): Promise<void>;
+  exportDiagnosticLog(sourcePath?: string): Promise<ExportDiagnosticLogResult | null>;
   openDetachedWindow(projectId: string, tab?: WorkspaceTab): Promise<void>;
 }
 
@@ -178,6 +204,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const [isRecycleBinMode, setIsRecycleBinModeState] = useState(false);
   const [recycleBin, setRecycleBin] = useState<RecycleBinSnapshot>(EMPTY_RECYCLE_BIN);
+  const [latestUpdate, setLatestUpdate] = useState<UpdateCheckResult | null>(null);
+  const [updateDownloadProgress, setUpdateDownloadProgress] =
+    useState<UpdateDownloadProgressEvent | null>(null);
+  const [downloadedUpdate, setDownloadedUpdate] = useState<UpdateDownloadResult | null>(null);
+  const [logCollectionState, setLogCollectionState] = useState<LogCollectionState>(
+    EMPTY_LOG_COLLECTION_STATE,
+  );
 
   const activeProjectIdRef = useRef<string | null>(null);
   activeProjectIdRef.current = activeProjectId;
@@ -190,6 +223,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const activeParagraphsRef = useRef<NoteParagraph[]>([]);
   activeParagraphsRef.current = activeParagraphs;
+
+  const diagnosticsCollectorRef = useRef<ReturnType<typeof attachDiagnosticsCollector> | null>(null);
+  const autoUpdateCheckedRef = useRef(false);
 
   const toastSeqRef = useRef(0);
 
@@ -261,6 +297,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       loadedProjects,
       initialSysTheme,
       loadedRecycleBin,
+      loadedLogState,
     ] = await Promise.all([
       platform.storage.getSettings(),
       platform.storage.getUserProfile(),
@@ -268,6 +305,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       platform.storage.listProjects(),
       platform.getSystemTheme(),
       platform.storage.listRecycleBin(),
+      platform.diagnostics.getState().catch(() => EMPTY_LOG_COLLECTION_STATE),
     ]);
 
     setSettings(loadedSettings);
@@ -276,12 +314,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setSystemTheme(initialSysTheme);
     setProjects(loadedProjects);
     setRecycleBin(loadedRecycleBin);
-
-    const sorted = sortProjects(
-      loadedProjects,
-      loadedSettings.projectSortBy,
-      loadedSettings.projectSortOrder,
-    );
+    setLogCollectionState(loadedLogState);
+    diagnosticsCollectorRef.current?.setEnabled(loadedLogState.enabled);
 
     let target: ProjectWithStats | null = null;
     if (windowMode === 'detached' && initialParams.projectId) {
@@ -294,7 +328,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
     }
     if (!target) {
-      target = sorted[0] ?? null;
+      target = loadedProjects[0] ?? null;
     }
 
     if (target) {
@@ -344,8 +378,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     void runBoot();
 
+    const collector = attachDiagnosticsCollector(platform.diagnostics, windowMode, false);
+    diagnosticsCollectorRef.current = collector;
+
     const unsubTheme = platform.onSystemThemeChange((nextTheme) => {
       setSystemTheme(nextTheme);
+    });
+
+    const unsubDownloadProgress = platform.updater.onDownloadProgress((evt) => {
+      setUpdateDownloadProgress(evt);
+      if (evt.status === 'canceled' || evt.status === 'error') {
+        setDownloadedUpdate(null);
+      }
+    });
+
+    const unsubDiagnostics = platform.diagnostics.onStateChanged((nextLogState) => {
+      setLogCollectionState(nextLogState);
+      collector.setEnabled(nextLogState.enabled);
     });
 
     const unsubDataChanged = platform.window.onDataChanged((event: DataChangedEvent) => {
@@ -359,7 +408,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           }
           if (event.scope === 'settings') {
             const nextSettings = await platform.storage.getSettings();
+            const sortChanged =
+              nextSettings.projectSortBy !== settingsRef.current.projectSortBy ||
+              nextSettings.projectSortOrder !== settingsRef.current.projectSortOrder;
             setSettings(nextSettings);
+            if (sortChanged) {
+              await refreshProjects();
+            }
             return;
           }
           if (event.scope === 'profile') {
@@ -375,12 +430,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             const list = await refreshProjects();
             const currentId = activeProjectIdRef.current;
             if (currentId && !list.some((p) => p.id === currentId)) {
-              const sorted = sortProjects(
-                list,
-                settingsRef.current.projectSortBy,
-                settingsRef.current.projectSortOrder,
-              );
-              const nextActive = sorted[0] ?? null;
+              const nextActive = list[0] ?? null;
               activeProjectIdRef.current = nextActive?.id ?? null;
               setActiveProjectId(nextActive?.id ?? null);
               setActiveWorkspaceTabState(
@@ -430,11 +480,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
       unsubTheme();
+      unsubDownloadProgress();
+      unsubDiagnostics();
       unsubDataChanged();
       unsubSwitchTarget();
+      collector.dispose();
+      diagnosticsCollectorRef.current = null;
     };
   }, [
     platform,
+    windowMode,
     bootAll,
     refreshProjects,
     refreshRecycleBin,
@@ -480,13 +535,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   }, [windowMode, activeProject]);
 
-  const sortedProjects = useMemo(
-    () => sortProjects(projects, settings.projectSortBy, settings.projectSortOrder),
-    [projects, settings.projectSortBy, settings.projectSortOrder],
-  );
+  const sortedProjects = projects;
 
   const recycleBinCount = useMemo(
-    () => recycleBin.projects.length + recycleBin.todos.length + recycleBin.notes.length,
+    () =>
+      recycleBin.projects.length +
+      recycleBin.todos.length +
+      recycleBin.notes.length +
+      recycleBin.attachments.length,
     [recycleBin],
   );
 
@@ -579,12 +635,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       await platform.storage.deleteProject(id);
       const [nextList] = await Promise.all([refreshProjects(), refreshRecycleBin()]);
       if (activeProjectIdRef.current === id) {
-        const sorted = sortProjects(
-          nextList,
-          settingsRef.current.projectSortBy,
-          settingsRef.current.projectSortOrder,
-        );
-        const nextActive = sorted[0] ?? null;
+        const nextActive = nextList[0] ?? null;
         activeProjectIdRef.current = nextActive?.id ?? null;
         setActiveProjectId(nextActive?.id ?? null);
         setActiveWorkspaceTabState(
@@ -738,7 +789,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (!projectId) return;
       try {
         await platform.storage.deleteAttachment(id, false);
-        const attachments = await platform.storage.listAttachmentsByProject(projectId);
+        const [attachments] = await Promise.all([
+          platform.storage.listAttachmentsByProject(projectId),
+          refreshRecycleBin(),
+        ]);
         if (activeProjectIdRef.current === projectId) {
           setActiveAttachments(attachments);
         }
@@ -751,12 +805,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             activeIndex: Math.min(prev.activeIndex, remaining.length - 1),
           };
         });
-        showToast('已移除图片备注', 'info');
+        showToast('已将图片附件移入回收站', 'info');
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), 'error');
       }
     },
-    [platform, showToast],
+    [platform, refreshRecycleBin, showToast],
   );
 
   const copyAttachmentToClipboard = useCallback(
@@ -978,6 +1032,36 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [platform, refreshRecycleBin, showToast],
   );
 
+  const restoreAttachment = useCallback(
+    async (id: string) => {
+      try {
+        const restored = await platform.storage.restoreAttachment(id);
+        await Promise.all([refreshProjects(), refreshRecycleBin()]);
+        if (activeProjectIdRef.current === restored.projectId) {
+          const attachments = await platform.storage.listAttachmentsByProject(restored.projectId);
+          setActiveAttachments(attachments);
+        }
+        showToast('已恢复图片附件', 'success');
+      } catch (err) {
+        showToast(`恢复失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [platform, refreshProjects, refreshRecycleBin, showToast],
+  );
+
+  const purgeAttachment = useCallback(
+    async (id: string) => {
+      try {
+        await platform.storage.purgeAttachment(id);
+        await refreshRecycleBin();
+        showToast('已彻底删除图片附件', 'info');
+      } catch (err) {
+        showToast(`彻底删除失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [platform, refreshRecycleBin, showToast],
+  );
+
   const emptyRecycleBin = useCallback(async () => {
     try {
       await platform.storage.emptyRecycleBin();
@@ -999,8 +1083,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     async (patch: Partial<AppSettings>) => {
       const updated = await platform.storage.updateSettings(patch);
       setSettings(updated);
+      if (patch.projectSortBy !== undefined || patch.projectSortOrder !== undefined) {
+        await refreshProjects();
+      }
     },
-    [platform],
+    [platform, refreshProjects],
   );
 
   const updateProfileDisplayName = useCallback(
@@ -1008,27 +1095,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const updated = await platform.storage.updateUserProfile(displayName);
       setProfile(updated);
       showToast('已更新本地昵称', 'success');
-    },
-    [platform, showToast],
-  );
-
-  const exportProject = useCallback(
-    async (projectId: string, format: ExportFormat) => {
-      try {
-        const result = await platform.exporter.exportProject(projectId, format);
-        if (result.canceled) return;
-        if (result.error) {
-          showToast(`导出失败：${result.error}`, 'error');
-          return;
-        }
-        const assetTip =
-          result.copiedAssetCount && result.copiedAssetCount > 0
-            ? `（附带 ${result.copiedAssetCount} 张图片）`
-            : '';
-        showToast(`导出成功${assetTip}：${result.filePath}`, 'success');
-      } catch (err) {
-        showToast(`导出失败：${err instanceof Error ? err.message : String(err)}`, 'error');
-      }
     },
     [platform, showToast],
   );
@@ -1070,30 +1136,189 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }
   }, [platform, bootAll, showToast]);
 
-  const checkForUpdates = useCallback(async (): Promise<UpdateCheckResult> => {
+  const checkForUpdates = useCallback(
+    async (options?: { silent?: boolean }): Promise<UpdateCheckResult> => {
+      const silent = Boolean(options?.silent);
+      try {
+        const result = await platform.updater.checkForUpdates();
+        if (result.status === 'available' || !silent) {
+          setLatestUpdate(result);
+        }
+        if (!silent) {
+          const toastType: ToastItem['type'] =
+            result.status === 'error'
+              ? 'error'
+              : result.status === 'available'
+                ? 'success'
+                : 'info';
+          showToast(result.message, toastType);
+        } else if (result.status === 'available') {
+          showToast(
+            `发现新版本 ${result.latestVersion ?? ''}，可在「软件设置 → 软件更新」中下载安装。`,
+            'info',
+          );
+        }
+        return result;
+      } catch (err) {
+        const message = `检查更新失败：${err instanceof Error ? err.message : String(err)}`;
+        if (!silent) {
+          showToast(message, 'error');
+        }
+        return {
+          status: 'error',
+          currentVersion: APP_VERSION,
+          channel: 'github',
+          repoUrl: 'https://github.com/cengjun6/DevMemo',
+          message,
+          checkedAt: Date.now(),
+        };
+      }
+    },
+    [platform, showToast],
+  );
+
+  // Main window silent update check 2.5s after boot when enabled
+  useEffect(() => {
+    if (isBooting || windowMode !== 'main' || autoUpdateCheckedRef.current) return;
+    if (!settings.autoCheckUpdates) return;
+    autoUpdateCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void checkForUpdates({ silent: true });
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [isBooting, windowMode, settings.autoCheckUpdates, checkForUpdates]);
+
+  const downloadUpdate = useCallback(
+    async (downloadUrl: string, assetName: string): Promise<UpdateDownloadResult | null> => {
+      try {
+        setDownloadedUpdate(null);
+        setUpdateDownloadProgress({
+          downloadedBytes: 0,
+          totalBytes: null,
+          percent: 0,
+          status: 'downloading',
+          message: '正在连接下载服务器…',
+        });
+        const result = await platform.updater.downloadUpdate(downloadUrl, assetName);
+        if (result.canceled) {
+          setDownloadedUpdate(null);
+          showToast('已取消更新下载', 'info');
+          return result;
+        }
+        setDownloadedUpdate(result);
+        showToast('安装包下载完成，点击「立即安装」即可升级', 'success');
+        return result;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(`下载更新失败：${msg}`, 'error');
+        return null;
+      }
+    },
+    [platform, showToast],
+  );
+
+  const cancelUpdateDownload = useCallback(async () => {
     try {
-      const result = await platform.updater.checkForUpdates();
-      const toastType: ToastItem['type'] =
-        result.status === 'error'
-          ? 'error'
-          : result.status === 'available'
-            ? 'success'
-            : 'info';
-      showToast(result.message, toastType);
-      return result;
+      await platform.updater.cancelUpdateDownload();
+      setDownloadedUpdate(null);
     } catch (err) {
-      const message = `检查更新失败：${err instanceof Error ? err.message : String(err)}`;
-      showToast(message, 'error');
-      return {
-        status: 'error',
-        currentVersion: APP_VERSION,
-        channel: 'github',
-        repoUrl: null,
-        message,
-        checkedAt: Date.now(),
-      };
+      showToast(`取消下载失败：${err instanceof Error ? err.message : String(err)}`, 'error');
     }
   }, [platform, showToast]);
+
+  const installDownloadedUpdate = useCallback(
+    async (installerPath: string) => {
+      try {
+        await platform.updater.installDownloadedUpdate(installerPath);
+      } catch (err) {
+        showToast(`启动安装程序失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [platform, showToast],
+  );
+
+  const openExternalUrl = useCallback(
+    async (url: string) => {
+      try {
+        await platform.updater.openExternalUrl(url);
+      } catch (err) {
+        showToast(`打开链接失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [platform, showToast],
+  );
+
+  const startLogCollection = useCallback(async (): Promise<LogCollectionState | null> => {
+    try {
+      const next = await platform.diagnostics.startCollection();
+      setLogCollectionState(next);
+      diagnosticsCollectorRef.current?.setEnabled(true);
+      showToast('已开启日志收集模式，请复现问题后返回设置关闭', 'info');
+      return next;
+    } catch (err) {
+      showToast(`开启日志收集失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      return null;
+    }
+  }, [platform, showToast]);
+
+  const stopLogCollection = useCallback(async (): Promise<DiagnosticLogReport | null> => {
+    try {
+      const report = await platform.diagnostics.stopCollection();
+      diagnosticsCollectorRef.current?.setEnabled(false);
+      setLogCollectionState((prev) => ({
+        ...prev,
+        enabled: false,
+        entryCount: report.entryCount,
+        lastReport: report,
+      }));
+      showToast(`日志已保存：${report.fileName}，可提交 GitHub Issue 或导出文件`, 'success');
+      return report;
+    } catch (err) {
+      showToast(`停止日志收集失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      return null;
+    }
+  }, [platform, showToast]);
+
+  const openDiagnosticIssue = useCallback(
+    async (issueUrl?: string) => {
+      try {
+        await platform.diagnostics.openDiagnosticIssue(issueUrl);
+      } catch (err) {
+        showToast(`打开 GitHub Issue 失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [platform, showToast],
+  );
+
+  const revealDiagnosticLog = useCallback(
+    async (filePath?: string) => {
+      try {
+        await platform.diagnostics.revealDiagnosticLog(filePath);
+      } catch (err) {
+        showToast(`定位日志文件失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [platform, showToast],
+  );
+
+  const exportDiagnosticLog = useCallback(
+    async (sourcePath?: string): Promise<ExportDiagnosticLogResult | null> => {
+      try {
+        const res = await platform.diagnostics.exportDiagnosticLog(sourcePath);
+        if (res.canceled) return res;
+        if (res.error) {
+          showToast(`导出日志失败：${res.error}`, 'error');
+          return res;
+        }
+        showToast('已导出独立诊断日志文件，可用于邮件反馈', 'success');
+        return res;
+      } catch (err) {
+        showToast(`导出日志失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        return null;
+      }
+    },
+    [platform, showToast],
+  );
 
   const openDetachedWindow = useCallback(
     async (projectId: string, tab?: WorkspaceTab) => {
@@ -1163,9 +1388,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       restoreProject,
       restoreTodo,
       restoreNoteParagraph,
+      restoreAttachment,
       purgeProject,
       purgeTodo,
       purgeNoteParagraph,
+      purgeAttachment,
       emptyRecycleBin,
       showToast,
       dismissToast,
@@ -1194,10 +1421,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       setLocalLeftPaneRatio,
       updateProfileDisplayName,
-      exportProject,
       exportAllData,
       importAllData,
+      latestUpdate,
+      updateDownloadProgress,
+      downloadedUpdate,
       checkForUpdates,
+      downloadUpdate,
+      cancelUpdateDownload,
+      installDownloadedUpdate,
+      openExternalUrl,
+      logCollectionState,
+      startLogCollection,
+      stopLogCollection,
+      openDiagnosticIssue,
+      revealDiagnosticLog,
+      exportDiagnosticLog,
       openDetachedWindow,
     }),
     [
@@ -1226,9 +1465,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       restoreProject,
       restoreTodo,
       restoreNoteParagraph,
+      restoreAttachment,
       purgeProject,
       purgeTodo,
       purgeNoteParagraph,
+      purgeAttachment,
       emptyRecycleBin,
       showToast,
       dismissToast,
@@ -1257,10 +1498,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       setLocalLeftPaneRatio,
       updateProfileDisplayName,
-      exportProject,
       exportAllData,
       importAllData,
+      latestUpdate,
+      updateDownloadProgress,
+      downloadedUpdate,
       checkForUpdates,
+      downloadUpdate,
+      cancelUpdateDownload,
+      installDownloadedUpdate,
+      openExternalUrl,
+      logCollectionState,
+      startLogCollection,
+      stopLogCollection,
+      openDiagnosticIssue,
+      revealDiagnosticLog,
+      exportDiagnosticLog,
       openDetachedWindow,
     ],
   );

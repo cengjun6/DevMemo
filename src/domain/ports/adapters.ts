@@ -4,8 +4,11 @@ import type {
   DataBackupResult,
   DataChangedEvent,
   DataImportResult,
-  ExportFormat,
-  ExportResult,
+  DiagnosticLogEntryInput,
+  DiagnosticLogReport,
+  ExportDiagnosticLogResult,
+  GroupedTodoTree,
+  LogCollectionState,
   NoteParagraph,
   OpenDetachedWindowResult,
   Project,
@@ -15,7 +18,10 @@ import type {
   StoragePathsInfo,
   TodoAttachment,
   TodoItem,
+  TodoSearchResult,
   UpdateCheckResult,
+  UpdateDownloadProgressEvent,
+  UpdateDownloadResult,
   UserProfile,
   WorkspaceTab,
 } from '../models/types';
@@ -101,6 +107,8 @@ export interface IStorageAdapter {
   updateProjectLastTab(id: string, tab: WorkspaceTab): Promise<void>;
 
   listTodosByProject(projectId: string): Promise<TodoItem[]>;
+  getProjectTodoTree(projectId: string): Promise<GroupedTodoTree>;
+  searchProjectTodos(projectId: string, query: string): Promise<TodoSearchResult>;
   createTodo(input: CreateTodoInput): Promise<TodoItem>;
   updateTodoContent(input: UpdateTodoContentInput): Promise<TodoItem>;
   toggleTodoComplete(input: ToggleTodoCompleteInput): Promise<ToggleTodoCompleteResult>;
@@ -110,6 +118,11 @@ export interface IStorageAdapter {
   deleteAttachment(id: string, removeFile?: boolean): Promise<void>;
 
   listNoteParagraphsByProject(projectId: string): Promise<NoteParagraph[]>;
+  searchProjectNotes(
+    projectId: string,
+    query: string,
+    showArchived: boolean,
+  ): Promise<NoteParagraph[]>;
   createNoteParagraph(input: CreateNoteParagraphInput): Promise<NoteParagraph>;
   splitNoteParagraph(input: SplitNoteParagraphInput): Promise<SplitNoteParagraphResult>;
   updateNoteParagraph(input: UpdateNoteParagraphInput): Promise<NoteParagraph>;
@@ -120,9 +133,11 @@ export interface IStorageAdapter {
   restoreProject(id: string): Promise<ProjectWithStats>;
   restoreTodo(id: string): Promise<TodoItem>;
   restoreNoteParagraph(id: string): Promise<NoteParagraph>;
+  restoreAttachment(id: string): Promise<TodoAttachment>;
   purgeProject(id: string): Promise<void>;
   purgeTodo(id: string): Promise<void>;
   purgeNoteParagraph(id: string): Promise<void>;
+  purgeAttachment(id: string): Promise<void>;
   emptyRecycleBin(): Promise<void>;
 
   getSettings(): Promise<AppSettings>;
@@ -136,13 +151,8 @@ export interface IAttachmentAdapter {
   pickAndSaveImages(projectId: string, todoId: string): Promise<TodoAttachment[]>;
   saveImageFromBuffer(input: SaveAttachmentBufferInput): Promise<TodoAttachment>;
   resolveDisplayUrl(relativePath: string): string;
-  hasClipboardImageSync(): boolean;
   readClipboardImage(): Promise<ClipboardImageData | null>;
   copyImageToClipboard(relativePath: string): Promise<boolean>;
-}
-
-export interface IExportAdapter {
-  exportProject(projectId: string, format: ExportFormat): Promise<ExportResult>;
 }
 
 export interface IBackupAdapter {
@@ -160,15 +170,31 @@ export interface IWindowAdapter {
 
 export interface IUpdateAdapter {
   checkForUpdates(): Promise<UpdateCheckResult>;
+  downloadUpdate(downloadUrl: string, assetName: string): Promise<UpdateDownloadResult>;
+  cancelUpdateDownload(): Promise<void>;
+  installDownloadedUpdate(installerPath: string): Promise<void>;
+  openExternalUrl(url: string): Promise<void>;
+  onDownloadProgress(listener: (event: UpdateDownloadProgressEvent) => void): () => void;
+}
+
+export interface IDiagnosticsAdapter {
+  getState(): Promise<LogCollectionState>;
+  startCollection(): Promise<LogCollectionState>;
+  stopCollection(): Promise<DiagnosticLogReport>;
+  appendFrontendLog(entries: DiagnosticLogEntryInput[]): Promise<void>;
+  openDiagnosticIssue(issueUrl?: string): Promise<void>;
+  revealDiagnosticLog(filePath?: string): Promise<void>;
+  exportDiagnosticLog(sourcePath?: string): Promise<ExportDiagnosticLogResult>;
+  onStateChanged(listener: (state: LogCollectionState) => void): () => void;
 }
 
 export interface IPlatformAdapter {
   readonly storage: IStorageAdapter;
   readonly attachments: IAttachmentAdapter;
-  readonly exporter: IExportAdapter;
   readonly backup: IBackupAdapter;
   readonly window: IWindowAdapter;
   readonly updater: IUpdateAdapter;
+  readonly diagnostics: IDiagnosticsAdapter;
   getStoragePaths(): Promise<StoragePathsInfo>;
   getSystemTheme(): Promise<'light' | 'dark'>;
   onSystemThemeChange(listener: (theme: 'light' | 'dark') => void): () => void;

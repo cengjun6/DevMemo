@@ -1,16 +1,16 @@
 # 开发备忘录（DevMemo）高层架构设计
 
-> 文档版本：`version_1.0.0-a`（已同步**全链路品牌图标资产替换**、**默认 `C:\Program Files\DevMemo` 安装与浏览自动追加 `\DevMemo` / 按需 UAC 提权**、**随包独立卸载程序 `Uninstall.exe`（默认保留数据 + 延迟自删除）**、**三层单向版本兼容守卫（新版兼容旧版、旧版拒绝新版）**、**0.1s 防误触 + Portal/GPU `translate3d` 流畅跟手拖拽动画**及**设置页预留 GitHub 自动更新端口 `IUpdateAdapter`**）  
+> 文档版本：`version_1.1.0-b`（正式版；在 `version_1.1.0-a` Tauri 2 + Rust WAL 底座基础上，正式开放 **GitHub Releases 自动更新（WinHTTP SChannel 直检 + 应用内带进度下载无损升级）**、新增 **设置页「日志收集模式」（脱敏落盘 + 自动跳转预填 GitHub Issue / 导出独立 `.log` 文件双途径）**、落地 **待办图片附件进回收站二次确认** 与 **原图优先剪贴板防膨胀管线**、升级 **项目列表 0.3s 防误触 + `{拖拽标识}` / 置顶 `{置顶标识}` 不可拖按 `pinned_at ASC` 排序**、新增 **笔记单条复制按钮** 并根治 **笔记工作区 6 项核心渲染/光标/滚动缺陷（BUG1–BUG6）**，同时完善 **NSIS 白名单卸载保护无关文件** 与 **桌面快捷方式图标即时刷新**）  
 > 标准术语独立对照副本：[`TERMINOLOGY.md`](./TERMINOLOGY.md)
 
 ---
 
 ## 1. 产品定位与设计原则
 
-**开发备忘录（DevMemo）** 是一款本地优先的轻量级桌面/跨端备忘与研发记录程序。自 `version_0.0.1-b` 起，每个**统一项目**同时承载「三级树形待办（含图片备注）」与「紧凑一体化 Markdown 段落笔记」，通过右侧工作区顶栏视图切换器一键切换；`version_0.0.1-c` 补齐了跨设备全量数据迁移、全局检索、笔记归档、独立工作区小窗协同与全局黑白回收站；进入 `version_1.0.0-a` 正式里程碑后，进一步完善了全套品牌图标体系、系统级标准安装/卸载与按需提权机制、三层单向版本兼容防降级守卫、0.1s GPU 加速跟手拖拽动画以及面向 GitHub Releases 的更新检查抽象端口。
+**开发备忘录（DevMemo）** 是一款本地优先的轻量级桌面/跨端备忘与研发记录程序。自 `version_0.0.1-b` 起，每个**统一项目**同时承载「三级树形待办（含图片备注）」与「紧凑一体化 Markdown 段落笔记」，通过右侧工作区顶栏视图切换器一键切换；`version_0.0.1-c` 补齐了跨设备全量数据迁移、全局检索、笔记归档、独立工作区小窗协同与全局黑白回收站；`version_1.0.0-a` 完善了全套品牌图标体系、三层单向版本兼容防降级守卫、0.1s GPU 加速跟手拖拽动画与更新检查预留端口；进入 `version_1.1.0-a` 架构升级里程碑后，彻底将桌面底座由 Electron + WASM `sql.js` 迁移至 **Tauri 2 + Headless Rust Core + 原生 `rusqlite` WAL**，实现安装包体积缩减 97%（`133.26 MiB → 3.99 MiB`）、极速冷启动、原生内存与磁盘安全性，同时保持 100% 向前兼容 `v1.0.0-a` 本地数据与交互体验不变。
 
 - **本地优先（Local-First）**：核心读写、图片附件副本与全量 `.zip` 迁移包均在本地离线闭环完成，无需联网即可独立启动与完整使用。
-- **跨平台解耦（Web / Desktop / iOS Ready）**：核心领域层（`src/domain/`）与界面层（`src/ui/`）保持 100% 平台无关，严禁直接依赖 `electron` / `fs` / `path` 等宿主 API；所有存储、附件、原生剪贴板、全量备份、窗口管理、导出与软件更新检查能力均经由抽象端口（`IPlatformAdapter`）注入。当前 Windows 桌面版采用 Electron 壳落地，未来可零改核心业务与 UI 直接构建 Web 端，或经 Capacitor / Tauri 2 Mobile 封装为 iOS 端。
+- **跨平台解耦（Desktop / iOS / Android Ready）**：核心领域逻辑与原生持久化下沉至零 Tauri UI 依赖的无头 Rust 核心（`src-tauri/src/core/` + `src-tauri/src/storage/`），前端（`src/ui/`）退化为纯响应式表现层并经由统一抽象端口 `IPlatformAdapter`（实现为 `TauriPlatformAdapter` + `tauri-specta` 自动生成 `bindings.ts`）与后端通信；未来扩展 Tauri 2 Mobile（iOS / Android）时可零改复用 Rust Core 与 React UI。
 - **单向版本兼容（Forward-Only Compatibility）**：贯彻「**新版兼容旧版，旧版不兼容新版**」的生命周期契约；新版本自动幂等迁移老库与旧备份，同时在安装器、SQLite `schema_version` 与 `.zip` 备份导入三层统一拦截高版本降级覆盖或跨高版本读取。
 - **同步就绪（Sync-Ready）**：所有业务表统一采用客户端 UUID v4 主键、Unix 毫秒时间戳、`sync_version`、`sync_status` 与 `deleted_at` 软删除墓碑，并预留 `IAuthProvider` / `ISyncProvider` 契约与 `sync_outbox` 表。
 
@@ -24,7 +24,7 @@
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│            主窗口外壳 (AppShell) — 窗口标题：DevMemo · 开发备忘录 version_1.0.0-a │
+│            主窗口外壳 (AppShell) — 窗口标题：DevMemo · 开发备忘录 version_1.1.0-b │
 ├──────────────────────────┬┬────────────────────────────────────────────────┤
 │ 左侧项目导航栏            ││ 右侧主工作区 (WorkspacePane)                    │
 │ (SidebarPane)            ││ ┌────────────────────────────────────────────┐ │
@@ -56,41 +56,45 @@
 
 | 区域 | 标准中文术语 | 英文 / 代码标识 | 所属文件 | 核心说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| 窗口标题与品牌旁 | **应用品牌图标 / 版本号标识** | `BrandMarkIcon` / `AppVersionBadge` | `assets/icons/windows/` / `types.ts` / `Sidebar.tsx` | 全套品牌图标替换；标题栏显示 `DevMemo · 开发备忘录 version_1.0.0-a`，侧栏显示紧凑胶囊 `v1.0.0-a` |
+| 窗口标题与品牌旁 | **应用品牌图标 / 版本号标识** | `BrandMarkIcon` / `AppVersionBadge` | `src-tauri/icons/` / `types.ts` / `Sidebar.tsx` | 全套品牌图标资产；标题栏显示 `DevMemo · 开发备忘录 version_1.1.0-a`，侧栏显示紧凑胶囊 `v1.1.0-a` |
 | 左右顶栏（88px） | **导航栏顶区 / 双行等高工作区顶栏** | `SidebarHeader` / `WorkspaceHeader` | `Sidebar.tsx` / `WorkspaceTopBar.tsx` | 左侧 `88px` 与右侧第 1 行 `44px` + 第 2 行搜索栏 `44px` 像素级齐平 |
 | 左右底栏（54px） | **导航栏底区 / 底部待办输入坞** | `SidebarFooter` / `TodoComposerDock` | `Sidebar.tsx` / `TodoWorkspace.tsx` | 默认单行态严格 `54px` 像素级等高，底栏含个人资料、回收站按钮与软件设置 |
 | 导航栏中部 | **项目列表滚动区 / 悬浮拖拽幽灵卡片** | `ProjectList` / `ProjectDragGhost` | `Sidebar.tsx` / `app.css` | 置顶优先、0.1s 按住 Portal 悬浮跟手拖拽 + 原位虚线占位 + 兄弟让位动画 + 边缘自动滚动 |
 | 顶栏第 1/2 行 | **视图切换器 / 笔记工具按钮组 / 工作区搜索栏** | `WorkspaceTabSwitcher` / `NoteInlineToolbar` / `WorkspaceSearchBar` | `WorkspaceTopBar.tsx` / `NoteWorkspace.tsx` | 待办/笔记同构双行顶栏；右键视图切换器可独立小窗打开；笔记工具并入第 1 行 |
-| 独立窗口 | **独立工作区小窗** | `DetachedWorkspaceWindow` / `.detached-shell` | `electron/main.ts` / `App.tsx` | 全局最多 1 个，无侧栏单工作区，与主窗口共享 SQLite 并通过 IPC 实时同步 |
+| 独立窗口 | **独立工作区小窗** | `DetachedWorkspaceWindow` / `.detached-shell` | `src-tauri/src/window_mgr.rs` / `App.tsx` | 全局最多 1 个，异步创建防 UI 线程死锁，无侧栏单工作区，共享 `rusqlite` WAL 并通过 Tauri Event (`sync:dataChanged`) 实时同步 |
 | 回收站 | **回收站模式 / 回收站工作区** | `RecycleBinMode` / `RecycleBinWorkspace` | `RecycleBinWorkspace.tsx` / `Sidebar.tsx` | 全局黑白视觉（`grayscale(100%)`），按项目/待办/笔记分类筛选，支持恢复与彻底删除 |
-| 更新与版本守卫 | **软件更新分区 / 单向版本兼容守卫** | `IUpdateAdapter` / `VersionUtils` | `SettingsModal.tsx` / `versionUtils.ts` | 设置页预留 GitHub 自动更新入口；三层单向防降级校验（安装器/SQLite/备份包） |
-| 数据迁移与分发 | **一键安装包 / 独立卸载程序** | `DevMemoInstaller` / `DevMemoUninstaller` | `installer/DevMemoInstaller.cs` / `DevMemoUninstaller.cs` | 默认 `C:\Program Files\DevMemo`、浏览自动补 `\DevMemo`、按需 UAC、覆盖升级提示/防降级、含 `Uninstall.exe`（默认保数据 + 自删除） |
+| 更新与版本守卫 | **软件更新分区 / 单向版本兼容守卫** | `IUpdateAdapter` / `core::version` | `SettingsModal.tsx` / `src-tauri/src/core/version.rs` | 设置页预留 GitHub 自动更新入口；三层单向防降级校验（NSIS 安装器 / SQLite / 备份包） |
+| 数据迁移与分发 | **官方 NSIS 安装包与 Hook / 遗留数据自动迁移** | `NSIS_HOOK_*` / `resolve_data_dir` | `src-tauri/installer/hooks.nsh` / `src-tauri/src/storage/paths.rs` | 3.99 MiB 官方 NSIS 包、Electron 旧文件白名单清理、防降级硬阻断（exit 3）、卸载默认保 `data/` + 清 `.webview2`、自动无损迁移 `%APPDATA%\dev-memo\data` |
 
 ---
 
 ## 3. 技术栈选型与关键工程决策
 
-- **核心技术栈**：**React 19 + TypeScript + Vite（平台无关核心）+ Electron 34 便携壳 + 纯 WASM `sql.js`**，零原生 C++ 编译依赖，95% 业务与 UI 可直通未来 Web 与 iOS 端。
-- **纯 WASM SQLite（`sql.js` + 原子落盘 + Schema 版本守卫）**：开启 `PRAGMA foreign_keys = ON`，维护 `PRAGMA user_version = 2` 及 `app_settings` 内 `meta.schema_version` / `meta.app_version`。启动时先执行单向兼容校验（拒绝由更高版本写入的数据库），再执行 `v0.0.1-a/b/c` 老库的幂等前向迁移，写入经「临时文件 → `fsync` → 原子重命名替换」落盘。
-- **全链路图标资产收归与缓冲加载**：将多尺寸 `.ico` / `.png` 图标收归仓库 `assets/icons/windows/`、`public/icons/` 与 `src/assets/icons/`；打包脚本写入 `DevMemo.exe`、`DevMemo-Setup-<ver>.exe` 与 `Uninstall.exe` PE 资源；Electron 主进程经 `fs.readFileSync` + `nativeImage.createFromBuffer` 为主窗与独立小窗加载图标，规避 Windows 中文路径失效问题。
-- **便携式目录存储与多实例安全隔离**：
-  - 数据目录优先定位在 `<install_dir>/data/`（数据库 `data/devmemo.db`、图片附件 `data/attachments/<project_id>/<attachment_id>.<ext>`）；当程序安装在 `C:\Program Files\DevMemo` 等受保护目录且普通权限运行时，自动回退至 `%APPDATA%\dev-memo\data\` 并在设置页展示清晰信息提示。
-  - 主进程按安装目录哈希独立分配运行期 `userData` 锁目录（含可写探测与 `os.tmpdir()` 回退），确保同一路径单实例防库冲突，同时不同版本/不同目录的便携包可安全并存运行。
-- **跨平台软件更新抽象端口（预留）**：在 `IPlatformAdapter` 新增 `updater: IUpdateAdapter`（IPC 通道 `updater:checkForUpdates`），返回结构化 `UpdateCheckResult`（`status` / `currentVersion` / `channel: 'github'` / `message` / `checkedAt`），下个版本仅需在宿主端接入 GitHub Releases API 拉取、复用 `compareAppVersion` 比对与拉起安装包即可，UI 与领域层零破坏改动。
-- **多窗口共享存储与 IPC 实时同步**：
-  - 主窗口与唯一**独立工作区小窗**运行于同一 Electron 主进程，共享同一 `SqliteStore` 实例，彻底杜绝多进程并发写库冲突。
-  - 主进程维护 `broadcastDataChanged(senderWebContentsId, { scope, projectId })`，写操作完成后定向推送给其他存活窗口静默刷新对应状态；项目被删除或全量导入覆盖时自动关闭关联小窗。
-- **原生剪贴板桥接（微信/QQ 截图兼容 + 中文路径安全复制）**：
-  - 读取路径：`clipboard:hasImageSync`（同步低延迟检测）+ `clipboard:readImage`（优先 `clipboard.readImage().toPNG()`，回退 `FileNameW` Windows 文件路径与 `text/html` 本地 `file://` 图片引用），确保 Windows 微信/QQ 截图 `Ctrl+V` 100% 可粘贴且绝不拦截普通文字粘贴。
-  - 写入路径：`attachments:copyToClipboard` 先通过安全路径读取文件字节，再调用 `nativeImage.createFromBuffer(bytes)` + `clipboard.writeImage(image)`，规避 Windows 中文路径下 `createFromPath` 偶发空图缺陷。
-- **零外部依赖全量 PKZIP 迁移引擎（`backupService.ts`）**：
-  - 使用 Node 内置 `node:zlib`（`deflateRawSync` / `inflateRawSync`）+ CRC32 + `node:crypto` SHA-256 自实现标准 PKZIP 编解码，打包 `manifest.json`（含 `schemaVersion: 2`、`appVersion: 'version_1.0.0-a'`）+ `devmemo.db` + `attachments/`。
-  - 导入阶段执行严格五重校验（manifest 格式、**单向版本兼容守卫**、SQLite 魔数与 SHA-256、`SqliteStore.openFromBuffer` 表结构验证、Zip Slip 路径穿越拦截），兼容 `v0.0.1-c` 等旧备份并拦截未来高版本备份，替换前自动备份原数据至 `data/_pre_import_backup_<ts>/`。
-- **零第三方工具 Windows 一键安装/卸载体系（`installer/`）**：
-  - `scripts/build-installer.mjs` 使用 64 位 `.NET Framework 4.x` `csc.exe`（`-platform:x64`，`-win32icon` + `-win32manifest` `asInvoker`）执行两阶段编译：先编译独立图形/静默卸载程序 `Uninstall.exe` 打包入载荷 ZIP（严格排除 `data/`），再编译单文件自解压安装器 `DevMemo-Setup-<version>.exe`。
-  - **安装器特性**：默认安装至 `C:\Program Files\DevMemo`（若注册表存在真实有效历史安装则优先回显以便覆盖升级）；「浏览...」选定目录自动追加 `\DevMemo`（末尾已含 `\DevMemo` 或目录直接含 `DevMemo.exe` 时不重复追加）；按需 UAC 提权续跑（`/ELEVATED_AUTOSTART`）；基于 `devmemo-version.json` / `package.json` / 注册表实现四态检测（全新安装 / 覆盖升级 / 同版修复 / 高版本禁止降级拦截，静默返回退出码 `3`）；写入标准 Windows Uninstall 注册表（含 HKLM → HKCU 权限回退）与开始菜单 `DevMemo\` 快捷方式目录。
-  - **卸载器特性**：随安装包释放至 `<install_dir>\Uninstall.exe`，自动定位自身目录并校验安全边界，默认**保留本地数据**（提供可选复选框及 `/PURGE_DATA` 开关二次确认清空），清理桌面/开始菜单快捷方式与注册表项，退出前通过隐藏延时命令实现 `Uninstall.exe` 自身延迟自删除（且不破坏保留的 `data/` 目录）。
-- **安全隔离与进程加固**：Renderer 强制开启 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，仅通过 `contextBridge` 暴露强类型 `window.devMemoBridge`；图片加载走 `devmemo-media://asset/<relative_path>` 并执行严格路径穿越拦截；打包阶段自动关闭 Electron `RunAsNode` fuse。
+- **核心技术栈**：**React 19 + TypeScript + Vite 6（纯表现层）+ Tauri 2（WebView2 系统内核）+ Headless Rust Core + 原生 `rusqlite`（`bundled` SQLite 3 WAL）+ `tauri-specta`**，彻底移除 Chromium 与 Node.js 运行时，全量编译期类型安全契约。
+- **原生 `rusqlite` SQLite WAL 与 Schema 版本守卫（`storage/sqlite.rs`）**：
+  - 启用 `PRAGMA journal_mode = WAL;`、`PRAGMA synchronous = NORMAL;`、`PRAGMA foreign_keys = ON;` 与 `PRAGMA busy_timeout = 5000;`；彻底告别全库内存反序列化与整库重写。
+  - 维护 `PRAGMA user_version = 2` 及 `app_settings` 内 `meta.schema_version` / `meta.app_version`，100% 原位直开 `v1.0.0-a` 老库，同时在打开前先执行单向版本兼容校验（拒绝更高版本写入的数据库），并在应用 `RunEvent::Exit` 时自动执行 `PRAGMA wal_checkpoint(TRUNCATE)` 合并清理 `-wal` / `-shm`。
+- **便携式目录存储、遗留数据自动迁移与 `.webview2` 缓存隔离（`storage/paths.rs`）**：
+  - 数据目录优先定位在 `<exe_dir>/data/`（数据库 `data/devmemo.db`、图片附件 `data/attachments/<project_id>/<attachment_id>.<ext>`）；当安装目录只读不可写时，自动回退至 `%APPDATA%\com.devmemo.app\data\` 并在设置页展示清晰提示。
+  - **遗留数据自动无损迁移**：处于回退目录且新目录无 `devmemo.db` 时，自动检测旧版 Electron 回退目录 `%APPDATA%\dev-memo\data\` 并整份安全复制至新目录（绝不删除原目录，保障零数据丢失）。
+  - **WebView2 同级 `.webview2` 隔离**：将 WebView2 `user_data_folder` 显式指向与 `data/` 同级的 `.webview2/` 目录（严禁写入 `data/`，不可写时回退至临时目录），彻底规避终端安全软件拦截 `%LOCALAPPDATA%\com.devmemo.app` 引发的白屏故障，同时支持多目录便携包独立并存。
+- **单实例锁与多窗口异步协同（`window_mgr.rs` + `lib.rs`）**：
+  - 集成 `tauri-plugin-single-instance`，同路径重复启动自动唤醒并聚焦已有主窗口。
+  - 主窗口与全局唯一**独立工作区小窗**共享同一 `AppState`（`Mutex<SqliteStore>`）；`open_detached_window` 采用异步 Command 避免 Windows WebView2 主线程同步建窗死锁；写操作通过 Tauri Event `sync:dataChanged`（携带 `originWindowLabel`）实现防回环跨窗实时同步，且主窗口关闭时自动联动关闭独立小窗。
+- **原生剪贴板桥接与自定义媒体协议（`clipboard_win.rs` + `media_protocol.rs`）**：
+  - 读取路径：按 **原图文件优先（`CF_HDROP` / `FileNameW` / `HTML Format file://`）→ 剪贴板预压缩格式（`PNG` / `JFIF` / `GIF` / `image/webp`）→ 兜底优化 DIB 编码（去透明通道 RGB8 + `Best/Adaptive` PNG 压缩 / 大照片高质 JPEG）** 的顺序读取，并辅以 `attachments.rs` 剪贴板 PNG 无损体积守卫（`saved_size <= input_size`），彻底避免粘贴图片比原图更大。
+  - 写入路径：读取附件字节解码为标准 DIB 写入系统剪贴板（原图本为 PNG 时直接复用原始字节），完全免疫 Windows 中文路径异常。
+  - 媒体协议：通过 `register_uri_scheme_protocol("devmemo-media", ...)` 兼容 Windows WebView2 的 `http://devmemo-media.localhost/<relative_path>` 与 `devmemo-media://localhost/<relative_path>`，强制 `canonicalize` + `starts_with` 防路径穿越，并以内存字节响应 + `Cache-Control` 零拷贝渲染图片。
+- **WAL 安全流式全量 `.zip` 备份引擎（`storage/backup.rs`）**：
+  - **移除冗余单项目导出**：移除项目右键菜单中的「导出为 Markdown / JSON / HTML」三项及旧导出模块，统一收敛为设置页「本地数据导出/导入（`.zip`）」。
+  - 导出前先通过 SQLite 原生 `VACUUM INTO` 生成 WAL 事务完全一致的单一静态快照文件，再计算 SHA-256 并与 `manifest.json`（`schemaVersion: 2`、`appVersion: 'version_1.1.0-b'`）及 `attachments/` 一并流式打包为标准 ZIP。
+  - 导入阶段执行五重校验（manifest 格式、单向版本兼容守卫、SQLite 魔数与 SHA-256、临时库结构验证、Zip Slip 拦截），替换前自动保存 `data/_pre_import_backup_<ts>/` 快照，任何异常自动回滚恢复原数据库连接。
+- **官方 Tauri 2 NSIS 安装包与定制 Hook（`src-tauri/installer/hooks.nsh`）**：
+  - 采用官方 Tauri 2 NSIS 打包器（`currentUser` 模式），`version_1.1.0-b` 安装包体积仅 **4.06 MiB**。
+  - 全部自定义逻辑严格封装在 5 个官方宏中：`NSIS_HOOK_PREINSTALL`（WebView2 检测、目录补 `\DevMemo`、四态防降级硬阻断退出码 `3`、旧版 Electron 白名单清理）、`NSIS_HOOK_PREFINISHPAGE`（重建桌面快捷方式并显式绑定 `DevMemo.exe,0` 图标，触发 `SHChangeNotify` + `ie4uinit.exe -show` 免重启刷新图标）、`NSIS_HOOK_POSTINSTALL`（写入 `devmemo-version.json`、注册表并同步刷新已有快捷方式图标）、`NSIS_HOOK_PREUNINSTALL`（仅白名单清理 `devmemo-version.json`、`.webview2/` 与 `logs/devmemo-diagnostic-*.log`，绝不递归删安装目录）与 `NSIS_HOOK_POSTUNINSTALL`（正向询问是否保留本地内容备份，默认保留；非递归 `RMDir "$INSTDIR"` 完整保护用户无关文件）。
+- **GitHub Releases 自动更新与诊断日志收集（`platform/updater.rs` + `platform/diagnostics.rs`）**：
+  - 更新器基于 Windows 原生 `Win32_Networking_WinHttp`（SChannel + 自动代理）直检 `https://github.com/cengjun6/DevMemo` Releases，支持启动静默检测、设置页手动检测、流式带进度下载、取消、`MZ` 头校验及退程拉起 NSIS 无损升级；外部链接经 Win32 `ShellExecuteW` 安全拉起。
+  - 诊断日志收集器支持开启→复现→关闭全链路采集前后端脱敏运行日志（5000 条上限、自动脱敏 `C:\Users\<USER>`、不录正文），落盘至 `logs/devmemo-diagnostic-*.log`，提供「自动跳转预填 GitHub Issue 页面」与「导出独立 `.log` 文件供邮件反馈」双通道。
 
 ---
 
@@ -98,42 +102,37 @@
 
 ```mermaid
 flowchart TB
-    subgraph UI["表现层 — 平台无关 (src/ui)"]
+    subgraph UI["表现层 — 纯 React 渲染层 (src/ui)"]
         MainLayout["MainLayout (同图层扁平分栏 + 88px顶栏/54px底栏像素对齐)"]
         DetachedShell["DetachedShell (全局唯一独立工作区小窗壳)"]
         LeftPane["SidebarPane (品牌图标/版本号/0.1s GPU流畅拖拽/置顶/简介浮窗/右键小窗/回收站)"]
         TopBar["WorkspaceTopBar (44px视图与工具行 + 44px工作区搜索栏)"]
         TodoPane["TodoWorkspace (三级树/全输入态Ctrl+V贴图/待提交预览条/搜索排序)"]
-        NotePane["NoteWorkspace (一体化画布/归档与显示归档/末行失焦续行/动态字体折叠)"]
+        NotePane["NoteWorkspace (一体化画布/归档与显示归档/末行失焦续行/Markdown预览)"]
         RecyclePane["RecycleBinWorkspace (全局黑白主题/三类已删项检索/恢复与彻底删除)"]
-        Modals["弹窗体系 (新建/简介/设置[字体+默认页+全量备份+检查更新]/资料/灯箱右键复制/右键菜单)"]
+        Modals["弹窗体系 (新建/简介/设置[字体+默认页+全量ZIP备份+检查更新]/资料/灯箱右键复制/右键菜单)"]
     end
 
-    subgraph Domain["领域与纯服务层 — 平台无关 (src/domain)"]
-        Models["核心模型 (Project+lastTab / NoteParagraph+isArchived / RecycleBinSnapshot / UpdateCheckResult)"]
-        TodoEngine["TodoTreeEngine (MAX_TODO_DEPTH=3 / 完成联动 / 动态分组)"]
-        SearchEngine["SearchEngine (待办/笔记全局检索、归档/已完成纳入与逆序分组)"]
-        ProjectSorter["ProjectSorter (置顶绝对优先 + manual/created_at/updated_at/title)"]
-        VersionUtils["VersionUtils (语义化版本解析比较 + 单向兼容防降级守卫)"]
-        MdRenderer["MarkdownRenderer (marked + DOMPurify XSS 防护)"]
-        ExportFmt["ExportFormatter v2.0.0 (单项目统一导出 MD/JSON/HTML)"]
+    subgraph Bridge["类型安全适配层 (src/domain + src/platform/tauri)"]
         Ports["平台抽象端口 (IPlatformAdapter / Storage / Attachment / Backup / Window / Updater)"]
+        MdRenderer["MarkdownRenderer (marked + DOMPurify XSS 防护)"]
+        TauriAdapter["TauriPlatformAdapter -> tauri-specta bindings.ts (44 Commands)"]
     end
 
-    subgraph Platform["平台适配层 (src/platform/electron + electron/)"]
-        ElecAdapter["ElectronPlatformAdapter -> window.devMemoBridge (IPC)"]
-        WinMgr["WindowManager & SyncBus (主窗+唯一独立小窗 + sync:dataChanged)"]
-        ClipBridge["NativeClipboard (hasImageSync / readImage / createFromBuffer writeImage)"]
-        SQLite["SqliteStore (sql.js WASM + schema_version=2 守卫 + 幂等迁移 + 批次恢复)"]
-        AttachStore["AttachmentStore (安装包目录图片副本 + devmemo-media:// 安全协议)"]
-        BackupSvc["BackupService (零依赖 PKZIP 全量备份 + 单向版本兼容校验导入)"]
-        ExportSvc["ExportService (单项目原生保存框 / _assets / 内联 HTML)"]
-        UpdateSvc["UpdateHandler (预留 GitHub Releases 更新检查 IPC)"]
+    subgraph RustCore["无头 Rust 核心 — 零 Tauri 依赖 (src-tauri/src/core + storage)"]
+        CoreDomain["core/* (models / version / todo_tree / project_sort / search)"]
+        Paths["storage/paths.rs (便携data / 遗留自动迁移 / .webview2隔离)"]
+        SQLite["storage/sqlite.rs (rusqlite bundled WAL + schema_version=2 守卫 + 幂等迁移)"]
+        AttachStore["storage/attachments.rs (图片副本管理与路径安全校验)"]
+        BackupSvc["storage/backup.rs (VACUUM INTO + 流式ZIP全量备份 + 失败回滚)"]
     end
 
-    subgraph Dist["分发构建层 (installer/ + scripts/)"]
-        Packager["package.mjs (便携包构建 + PE 图标注入 + RunAsNode fuse 加固)"]
-        Installer["DevMemoInstaller.cs + DevMemoUninstaller.cs (按需UAC/四态防降级/独立卸载器)"]
+    subgraph TauriHost["Tauri 2 桌面宿主层 (src-tauri/src/)"]
+        Commands["commands/* (44 个 #[tauri::command] + #[specta::specta])"]
+        WinMgr["window_mgr.rs (主窗 + 异步唯一独立小窗 + sync:dataChanged 广播)"]
+        ClipBridge["clipboard_win.rs (CF_DIB/CF_HDROP/HTML 异步读图与 DIB 写图)"]
+        MediaProto["media_protocol.rs (devmemo-media 自定义协议 + canonicalize 防穿越)"]
+        NSIS["installer/hooks.nsh (官方 NSIS: WebView2引导/白名单清Electron/防降级/卸载保data)"]
     end
 
     subgraph Sync["同步扩展层 (src/sync - 预留)"]
@@ -141,17 +140,20 @@ flowchart TB
         LocalStub["LocalNoOpSyncProvider (默认离线空实现)"]
     end
 
-    UI --> Domain
-    Domain --> Ports
-    Ports --> ElecAdapter
-    ElecAdapter --> WinMgr
-    ElecAdapter --> ClipBridge
-    ElecAdapter --> SQLite
-    ElecAdapter --> AttachStore
-    ElecAdapter --> BackupSvc
-    ElecAdapter --> ExportSvc
-    ElecAdapter --> UpdateSvc
-    Domain -.-> SyncIF
+    UI --> Ports
+    UI --> MdRenderer
+    Ports --> TauriAdapter
+    TauriAdapter --> Commands
+    Commands --> CoreDomain
+    Commands --> SQLite
+    Commands --> AttachStore
+    Commands --> BackupSvc
+    Commands --> WinMgr
+    Commands --> ClipBridge
+    TauriHost --> MediaProto
+    SQLite --> Paths
+    TauriHost -.-> NSIS
+    Bridge -.-> SyncIF
     SyncIF --> LocalStub
 ```
 
@@ -181,7 +183,7 @@ flowchart TB
 
 ---
 
-## 6. 本地数据库 Schema（SQLite / `sql.js`）
+## 6. 本地数据库 Schema（原生 SQLite 3 WAL / `rusqlite`）
 
 ### 6.1 `projects`（统一项目表）
 
@@ -218,7 +220,7 @@ flowchart TB
 | `project.open_tab_mode` | `always_todo` | 点击项目默认打开页策略（`always_todo` / `last_visited`） |
 | `note.hover_highlight` | `true` | 笔记段落鼠标悬停高亮开关（默认开启） |
 | `meta.schema_version` | `'2'` | 数据库 Schema 版本元数据（与 `PRAGMA user_version = 2` 协同用于防降级守卫） |
-| `meta.app_version` | `'version_1.0.0-a'` | 最近写入数据库的程序版本号（供单向版本兼容校验使用，不干扰用户设置读取） |
+| `meta.app_version` | `'version_1.1.0-a'` | 最近写入数据库的程序版本号（供单向版本兼容校验使用，不干扰用户设置读取） |
 
 - **`user_profile`**：存储 `local_user_id`、`display_name`、`avatar_path`、`remote_account_id`、`last_synced_at`。
 - **`sync_outbox`**：预留增量变更日志表，离线阶段建表备用。
@@ -231,54 +233,65 @@ flowchart TB
 7_开发备忘录/
   highlevel.md                     # 高层架构设计文档（含标准术语库）
   TERMINOLOGY.md                   # 标准术语库独立对照副本
+  DESIGN_v1.1.0-a.md               # v1.1.0-a 架构升级详细实施设计文档（含审核修复与实测记录）
   release/                         # 正式版归档目录（按版本号子目录归档）
     version_1.0.0-a/               # 1.0.0-a 独立设计文档 + 干净源码 + 安装包/绿色便携版
-  release_beta/                    # 历史 Beta 阶段归档（v0.0.1-a / b / c）
+  release_beta/                    # Beta 与预览里程碑归档
     version_0.0.1-a/
     version_0.0.1-b/
     version_0.0.1-c/
+    version_1.1.0-a/               # 1.1.0-a 架构升级独立设计文档 + 干净源码 + NSIS 安装包/单文件便携版
   dev-memo/
     assets/icons/windows/          # 全套品牌图标源资产（DevMemo.ico + 16~512px PNG）
     public/icons/                  # HTML Favicon 图标
-    electron/                      # Windows Electron 宿主与本地存储层
-      main.ts                      # 主窗+唯一独立小窗（含图标加载）、多窗同步总线、原生剪贴板、预留更新检查 IPC
-      preload.ts                   # contextBridge 类型安全桥接
-      storage/
-        sqliteStore.ts             # sql.js WASM 持久化、schema_version=2 单向守卫、无损迁移、原子落盘
-        attachmentStore.ts         # 安装包目录图片副本存储与路径穿越校验
-        backupService.ts           # 零外部依赖 PKZIP 全量数据打包导出与版本兼容校验导入
-        exportService.ts           # 单项目统一导出服务（原生保存框 / _assets / 内联 HTML）
-    installer/
-      DevMemoInstaller.cs          # Windows 一键安装/升级/防降级/按需 UAC 程序源码
-      DevMemoUninstaller.cs        # Windows 独立卸载程序源码（图形/静默、默认保数据、延迟自删除）
-    src/                           # 100% 平台无关的共享业务与 UI 核心（直通 Web / iOS）
+    src-tauri/                     # Tauri 2 桌面宿主 + 无头 Rust Core + 原生存储
+      Cargo.toml                   # Rust 依赖（tauri 2 / rusqlite bundled / tauri-specta / zip / clipboard-win / image）
+      tauri.conf.json              # Tauri 2 与官方 NSIS 构建配置（关联 installer/hooks.nsh）
+      capabilities/default.json    # Tauri 2 最小权限声明（main + detached-workspace）
+      icons/                       # Tauri 全平台应用图标集
+      installer/hooks.nsh          # 官方 NSIS 生命周期 Hook（WebView2引导/白名单清Electron/防降级/卸载保data）
+      src/
+        main.rs                    # Windows 桌面入口
+        lib.rs                     # 应用初始化、自定义媒体协议、单实例、主窗关闭清理与退出 WAL checkpoint
+        state.rs                   # AppState 并发容器（Mutex<SqliteStore> + 独立窗口状态）
+        error.rs                   # 统一结构化错误类型 AppError
+        media_protocol.rs          # devmemo-media 自定义协议与 canonicalize 路径穿越防护
+        clipboard_win.rs           # Windows 原生剪贴板图片读写（CF_DIB/CF_HDROP/HTML）
+        window_mgr.rs              # 全局唯一独立工作区小窗管理与 sync:dataChanged 事件广播
+        core/                      # 无头 Rust 业务核心（零 Tauri 依赖，直通未来移动端）
+          models.rs                # 全量领域模型（specta::Type 派生）
+          version.rs               # 语义化版本解析比较与单向兼容防降级守卫
+          todo_tree.rs             # 三级深度校验、动态分隔线分组、完成联动与树构建
+          project_sort.rs          # 置顶优先 + manual / 多维排序引擎
+          search.rs                # 待办与笔记全局搜索及分组逆序排序引擎
+        storage/                   # 原生持久化与迁移引擎
+          paths.rs                 # 便携 data/ 解析、%APPDATA%\dev-memo\data 遗留自动迁移与 .webview2 隔离
+          sqlite.rs                # rusqlite WAL 存储、schema_version=2 守卫、幂等老库迁移与批次恢复
+          attachments.rs           # 图片附件落盘、校验与清理
+          backup.rs                # VACUUM INTO 热快照 + 流式 ZIP 全量导出/校验导入/失败自动回滚
+        commands/                  # 44 个端到端类型安全 Tauri Commands（projects/todos/notes/recycle/settings/backup/system）
+    src/                           # 精简后的纯 React 19 表现层与平台抽象端口
       assets/icons/                # 前端渲染层内联品牌图标（64px / 128px）
       domain/
-        models/types.ts            # 全量领域模型、APP_VERSION、CURRENT_DB_SCHEMA_VERSION、UpdateCheckResult
-        ports/adapters.ts          # 平台抽象端口契约（含 IUpdateAdapter）
-        services/
-          todoTreeEngine.ts        # 三级深度校验、动态分隔线分组、完成联动
-          searchEngine.ts          # 待办与笔记全局搜索及分组逆序排序纯领域引擎
-          projectSorter.ts         # 置顶优先 + manual / 多维排序
-          versionUtils.ts          # 语义化版本解析比较与单向兼容防降级守卫
-          markdownRenderer.ts      # marked + DOMPurify 安全 Markdown 渲染
-          exportFormatter.ts       # v2.0.0 统一 MD / JSON / 独立 HTML 纯函数生成器
+        models/types.ts            # 前端共享领域模型、APP_VERSION='version_1.1.0-a'、CURRENT_DB_SCHEMA_VERSION=2
+        ports/adapters.ts          # 平台抽象端口契约（已移除单项目导出端口，保留全量备份与 IUpdateAdapter）
+        services/markdownRenderer.ts # marked + DOMPurify 安全 Markdown 渲染
       sync/                        # IAuthProvider / ISyncProvider 与 LocalNoOpSyncProvider
-      platform/electron/           # Electron 渲染侧适配器与桥接类型
+      platform/tauri/              # tauri-specta 自动生成 bindings.ts 与 TauriPlatformAdapter 实现
       ui/
         context/                   # PlatformContext / AppStateContext（多窗同步/回收站/字体/默认页/更新检查）
         layout/                    # MainLayout（同图层扁平分栏 + 88px/54px 基准线对齐）
-        sidebar/                   # Sidebar（品牌图标/版本号/0.1s GPU跟手拖拽/悬停浮窗/右键小窗/回收站）
+        sidebar/                   # Sidebar（品牌图标/版本号/0.1s GPU跟手拖拽/悬停浮窗/右键小窗[已去导出项]/回收站）
         workspace/                 # WorkspaceTopBar / TodoWorkspace / NoteWorkspace / RecycleBinWorkspace
         modals/                    # CreateProject / ProjectDescription / Settings[含软件更新] / Profile / ImageLightbox / ContextMenu
         styles/                    # theme.css & app.css（三档字号变量 + 回收站全局黑白覆写 + 拖拽动画）
-    scripts/                       # copy-wasm.mjs / package.mjs / build-installer.mjs
-    tests/                         # Vitest 单元测试套件（7 个测试文件，47 项用例全通过）
+    tests/                         # Vitest 前端测试套件（markdownRenderer.test.ts，6 项全绿；核心业务测试已迁移至 Rust cargo test 29 项全绿）
     docs/
       DESIGN.md                    # v0.0.1-a 设计文档
       DESIGN_v0.0.1-b.md           # v0.0.1-b 独立修改设计文档
       DESIGN_v0.0.1-c.md           # v0.0.1-c 独立修改设计文档（含审核修复与实机验收记录）
       DESIGN_v1.0.0-a.md           # v1.0.0-a 独立修改设计文档（含审核修复与实测验收记录）
+      DESIGN_v1.1.0-a.md           # v1.1.0-a 架构升级独立修改设计文档（含审核修复与真机 CUA/NSIS 实测记录）
 ```
 
 | 阶段 | 状态 | 交付里程碑 |
@@ -286,7 +299,7 @@ flowchart TB
 | **v0.0.1-a** | 已归档 | 左右圆角分栏、双模式不可变项目、三级树形待办与图片备注、纯文本交替底色段落与多格式导出 |
 | **v0.0.1-b** | 已归档 | 标准术语库、待办+笔记统一项目合并、同图层扁平化 UI、长按拖拽/置顶/300 字简介浮窗、待办底部输入坞、笔记一体化紧凑画布与便携多实例隔离 |
 | **v0.0.1-c** | 已归档 | 版本号展示、三档字体缩放、点击项目默认打开页、零依赖全量 `.zip` 数据迁移包、Windows 一键安装包、全局唯一独立工作区小窗与多窗同步、微信/QQ 截图原生剪贴板贴图、88px/54px 像素对齐、全局搜索栏、笔记段落归档与全局黑白回收站 |
-| **v1.0.0-a（当前版本）** | 已完成并归档 | 全链路品牌图标替换（EXE/窗口/侧栏/设置/安装器/卸载器/快捷方式）、默认 `C:\Program Files\DevMemo` 安装与浏览自动补 `\DevMemo`、按需 UAC 提权、随包独立卸载程序 `Uninstall.exe`（默认保数据 + 自删除）、三层单向版本兼容防降级守卫（安装器/SQLite `schema_version=2`/备份包）、0.1s 防误触 + GPU 加速流畅跟手拖拽动画、设置页预留 GitHub 自动更新入口与 `IUpdateAdapter` 端口 |
-| **v1.0.0-b（下一版本规划）** | 待启动 | 接入 GitHub Releases 自动版本检测、校验与一键下载更新安装 |
-| **v1.1.x（规划）** | 待启动 | 跨项目全局统一检索面板、标签筛选、笔记段落拖拽重排与 Web / iOS 移动端适配 |
+| **v1.0.0-a** | 已归档 | 全链路品牌图标替换（EXE/窗口/侧栏/设置/安装器/卸载器/快捷方式）、默认 `C:\Program Files\DevMemo` 安装与浏览自动补 `\DevMemo`、按需 UAC 提权、随包独立卸载程序 `Uninstall.exe`（默认保数据 + 自删除）、三层单向版本兼容防降级守卫（安装器/SQLite `schema_version=2`/备份包）、0.1s 防误触 + GPU 加速流畅跟手拖拽动画、设置页预留 GitHub 自动更新入口与 `IUpdateAdapter` 端口 |
+| **v1.1.0-a（当前版本）** | 已完成并归档 | 架构底座由 Electron 34 + `sql.js` 全面升级为 **Tauri 2 + Headless Rust Core + 原生 `rusqlite` WAL + `tauri-specta`**；安装包缩减 97%（`3.99 MiB`）、单文件便携程序 `14.55 MiB`；P0 零数据丢失兼容 `v1.0.0-a` 老库与备份包、自动无损迁移 `%APPDATA%\dev-memo\data`；`.webview2` 同级缓存隔离与异步独立小窗防死锁；移除单项目导出保留全量 `.zip` 迁移；官方 NSIS Hook 实现 Electron 旧文件白名单清理、防降级硬阻断（exit 3）与卸载默认保 `data/` |
+| **v1.1.x（后续规划）** | 待启动 | 接入 GitHub Releases 自动版本检测与一键更新、跨项目全局统一检索面板、标签筛选、笔记段落拖拽重排与 Tauri 2 Mobile（iOS / Android）适配 |
 | **v2.x（远期）** | 待启动 | 替换 `LocalNoOpSyncProvider`，接入云账号体系与多端增量同步 |

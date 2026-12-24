@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArchiveRestore, ChevronDown, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Check, ChevronDown, Copy, Trash2 } from 'lucide-react';
 import {
   formatTimestamp,
   type FontSizeScale,
   type NoteParagraph,
   type ProjectWithStats,
 } from '../../domain/models/types';
-import { renderMarkdownSafe } from '../../domain/services/markdownRenderer';
-import { filterAndSortNoteParagraphs } from '../../domain/services/searchEngine';
+import { renderMarkdownSafe } from '../../utils/markdownRenderer';
+import {
+  autoResizeNoteTextarea,
+  copyTextSafely,
+  shouldSyncExternalParagraphDraft,
+} from '../../utils/noteTextarea';
 import { useAppState } from '../context/AppStateContext';
+import { usePlatform } from '../context/PlatformContext';
 import { WorkspaceTopBar } from './WorkspaceTopBar';
 
 type NoteViewMode = 'edit' | 'preview';
@@ -19,12 +24,6 @@ const NOTE_LINE_HEIGHT_BY_SCALE: Record<FontSizeScale, number> = {
   medium: 22,
   large: 26,
 };
-
-function autoResizeNoteTextarea(el: HTMLTextAreaElement | null, minLineHeight: number): void {
-  if (!el) return;
-  el.style.height = 'auto';
-  el.style.height = `${Math.max(minLineHeight, el.scrollHeight)}px`;
-}
 
 function isCaretOnFirstLine(el: HTMLTextAreaElement): boolean {
   const pos = el.selectionStart ?? 0;
@@ -52,7 +51,8 @@ interface NoteParagraphRowProps {
   onBlurParagraph(id: string, draft: string): void;
   onExpandParagraph(id: string): void;
   onClickCollapsedEdit(id: string): void;
-  onCommitChange(id: string, content: string): void;
+  onCommitChange(id: string, content: string): Promise<void>;
+  onNotify(message: string, type: 'info' | 'success' | 'error'): void;
   onSplitParagraph(id: string, before: string, after: string): void;
   onBackspaceEmpty(id: string): void;
   onMoveFocus(index: number, direction: 'up' | 'down'): void;
@@ -77,6 +77,7 @@ function NoteParagraphRow({
   onExpandParagraph,
   onClickCollapsedEdit,
   onCommitChange,
+  onNotify,
   onSplitParagraph,
   onBackspaceEmpty,
   onMoveFocus,
@@ -85,20 +86,57 @@ function NoteParagraphRow({
 }: NoteParagraphRowProps) {
   const [draft, setDraft] = useState(paragraph.content);
   const [isOverflowing, setIsOverflowing] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const mirrorRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+  const draftRef = useRef(paragraph.content);
+  const isFocusedRef = useRef(false);
+  const isComposingRef = useRef(false);
+  const localEditSeqRef = useRef(0);
+  const inFlightSavesRef = useRef(0);
+  const prevParagraphIdRef = useRef(paragraph.id);
+  const lastBodyWidthRef = useRef<number>(-1);
+  const prevShowEditorRef = useRef(false);
+  const prevLineHeightRef = useRef(lineHeightPx);
+
+  draftRef.current = draft;
 
   useEffect(() => {
-    setDraft(paragraph.content);
+    const paragraphIdChanged = prevParagraphIdRef.current !== paragraph.id;
+    if (paragraphIdChanged) {
+      prevParagraphIdRef.current = paragraph.id;
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      inFlightSavesRef.current = 0;
+      isComposingRef.current = false;
+    }
+    if (
+      shouldSyncExternalParagraphDraft({
+        paragraphIdChanged,
+        isFocused: isFocusedRef.current,
+        hasPendingSaveTimer: saveTimerRef.current !== null,
+        inFlightSaveCount: inFlightSavesRef.current,
+        isComposing: isComposingRef.current,
+      })
+    ) {
+      setDraft(paragraph.content);
+      draftRef.current = paragraph.content;
+    }
   }, [paragraph.id, paragraph.content]);
 
   useEffect(() => {
     return () => {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
+      }
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
       }
     };
   }, []);
@@ -116,10 +154,18 @@ function NoteParagraphRow({
     measureOverflow();
   }, [measureOverflow, draft, viewMode, renderedHtml, lineHeightPx]);
 
+  // BUG1-3: Only react to horizontal width changes >= 1px so height changes never trigger feedback oscillation
   useEffect(() => {
     const bodyEl = bodyRef.current;
     if (!bodyEl || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
+    lastBodyWidthRef.current = bodyEl.getBoundingClientRect().width;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const nextWidth = entry ? entry.contentRect.width : bodyEl.getBoundingClientRect().width;
+      if (Math.abs(nextWidth - lastBodyWidthRef.current) < 1) {
+        return;
+      }
+      lastBodyWidthRef.current = nextWidth;
       measureOverflow();
       if (textareaRef.current) {
         autoResizeNoteTextarea(textareaRef.current, lineHeightPx);
@@ -135,19 +181,46 @@ function NoteParagraphRow({
   const showEditor = viewMode === 'edit' && !isCollapsed;
 
   useLayoutEffect(() => {
+    const justExpanded = showEditor && !prevShowEditorRef.current;
+    const lineHeightChanged = prevLineHeightRef.current !== lineHeightPx;
+    prevShowEditorRef.current = showEditor;
+    prevLineHeightRef.current = lineHeightPx;
     if (showEditor && textareaRef.current) {
-      autoResizeNoteTextarea(textareaRef.current, lineHeightPx);
+      autoResizeNoteTextarea(textareaRef.current, lineHeightPx, {
+        keepCaretVisible: isFocusedRef.current,
+      });
+      if (justExpanded || lineHeightChanged) {
+        const rafId = window.requestAnimationFrame(() => {
+          if (textareaRef.current) {
+            autoResizeNoteTextarea(textareaRef.current, lineHeightPx);
+          }
+        });
+        return () => window.cancelAnimationFrame(rafId);
+      }
     }
+    return undefined;
   }, [showEditor, draft, lineHeightPx]);
 
+  const commitWithTracking = useCallback(
+    (content: string) => {
+      inFlightSavesRef.current += 1;
+      void onCommitChange(paragraph.id, content).finally(() => {
+        inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
+      });
+    },
+    [onCommitChange, paragraph.id],
+  );
+
   const scheduleSave = (value: string) => {
+    if (isComposingRef.current) return;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
+    const seq = ++localEditSeqRef.current;
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      if (value !== paragraph.content) {
-        onCommitChange(paragraph.id, value);
+      if (seq === localEditSeqRef.current && value !== paragraph.content) {
+        commitWithTracking(value);
       }
     }, 320);
   };
@@ -158,6 +231,28 @@ function NoteParagraphRow({
       saveTimerRef.current = null;
     }
     onBlurParagraph(paragraph.id, value);
+  };
+
+  const handleCopyParagraph = async () => {
+    const currentText = draftRef.current;
+    if (!currentText) {
+      onNotify('当前段落内容为空', 'info');
+      return;
+    }
+    const ok = await copyTextSafely(currentText);
+    if (ok) {
+      setCopied(true);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 1500);
+      onNotify('已复制笔记内容', 'success');
+    } else {
+      onNotify('复制失败，请手动选中复制', 'error');
+    }
   };
 
   const mirrorPlainText =
@@ -210,17 +305,34 @@ function NoteParagraphRow({
                   ? '在此输入笔记内容（Enter 行内换行，Ctrl+Enter 新建段落，末行失焦自动续行）...'
                   : '继续输入...'
               }
-              onFocus={() => onFocusParagraph(paragraph.id)}
+              onFocus={() => {
+                isFocusedRef.current = true;
+                onFocusParagraph(paragraph.id);
+              }}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={(e) => {
+                isComposingRef.current = false;
+                const next = e.currentTarget.value;
+                setDraft(next);
+                draftRef.current = next;
+                autoResizeNoteTextarea(e.currentTarget, lineHeightPx, { keepCaretVisible: true });
+                scheduleSave(next);
+              }}
               onChange={(e) => {
                 const next = e.target.value;
                 setDraft(next);
+                draftRef.current = next;
                 // Keep actively edited paragraph expanded so it doesn't collapse on blur
                 onExpandParagraph(paragraph.id);
-                autoResizeNoteTextarea(e.target, lineHeightPx);
+                autoResizeNoteTextarea(e.target, lineHeightPx, { keepCaretVisible: true });
                 scheduleSave(next);
               }}
               onBlur={() => {
-                flushSave(draft);
+                isFocusedRef.current = false;
+                isComposingRef.current = false;
+                flushSave(draftRef.current);
               }}
               onKeyDown={(e) => {
                 const el = e.currentTarget;
@@ -288,67 +400,105 @@ function NoteParagraphRow({
           </span>
         )}
         {isCollapsed ? (
-          <button
-            type="button"
-            className="note-expand-btn"
-            aria-label="展开该段落"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onExpandParagraph(paragraph.id);
-            }}
-          >
-            <ChevronDown size={13} />
-            <span>展开</span>
-          </button>
+          <>
+            <div className="note-action-group">
+              <button
+                type="button"
+                className="icon-btn sm note-action-btn"
+                title="复制此段落内容"
+                aria-label="复制此段落内容"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleCopyParagraph();
+                }}
+              >
+                {copied ? <Check size={13} /> : <Copy size={13} />}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="note-expand-btn"
+              aria-label="展开该段落"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onExpandParagraph(paragraph.id);
+              }}
+            >
+              <ChevronDown size={13} />
+              <span>展开</span>
+            </button>
+          </>
         ) : (
           <>
-            <button
-              type="button"
-              className="icon-btn sm note-action-btn"
-              title={paragraph.isArchived ? '取消归档此段落' : '归档此段落'}
-              aria-label={paragraph.isArchived ? '取消归档此段落' : '归档此段落'}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (saveTimerRef.current !== null) {
-                  window.clearTimeout(saveTimerRef.current);
-                  saveTimerRef.current = null;
-                }
-                if (draft !== paragraph.content) {
-                  onCommitChange(paragraph.id, draft);
-                }
-                onToggleArchive(paragraph);
-              }}
-            >
-              {paragraph.isArchived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
-            </button>
-            <button
-              type="button"
-              className="icon-btn sm danger note-delete-btn"
-              title="删除此段落（移入回收站）"
-              aria-label="删除此段落"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (saveTimerRef.current !== null) {
-                  window.clearTimeout(saveTimerRef.current);
-                  saveTimerRef.current = null;
-                }
-                onDelete(paragraph);
-              }}
-            >
-              <Trash2 size={13} />
-            </button>
+            <div className="note-action-group">
+              <button
+                type="button"
+                className="icon-btn sm note-action-btn"
+                title="复制此段落内容"
+                aria-label="复制此段落内容"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleCopyParagraph();
+                }}
+              >
+                {copied ? <Check size={13} /> : <Copy size={13} />}
+              </button>
+              <button
+                type="button"
+                className="icon-btn sm note-action-btn"
+                title={paragraph.isArchived ? '取消归档此段落' : '归档此段落'}
+                aria-label={paragraph.isArchived ? '取消归档此段落' : '归档此段落'}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (saveTimerRef.current !== null) {
+                    window.clearTimeout(saveTimerRef.current);
+                    saveTimerRef.current = null;
+                  }
+                  if (draftRef.current !== paragraph.content) {
+                    commitWithTracking(draftRef.current);
+                  }
+                  onToggleArchive(paragraph);
+                }}
+              >
+                {paragraph.isArchived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+              </button>
+              <button
+                type="button"
+                className="icon-btn sm danger note-delete-btn"
+                title="删除此段落（移入回收站）"
+                aria-label="删除此段落"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (saveTimerRef.current !== null) {
+                    window.clearTimeout(saveTimerRef.current);
+                    saveTimerRef.current = null;
+                  }
+                  onDelete(paragraph);
+                }}
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
             <time className="note-timestamp" title="段落创建时间">
               {formatTimestamp(paragraph.createdAt)}
             </time>
@@ -360,6 +510,7 @@ function NoteParagraphRow({
 }
 
 export function NoteWorkspace({ project }: { project: ProjectWithStats }) {
+  const platform = usePlatform();
   const {
     activeParagraphs,
     loadedProjectId,
@@ -369,12 +520,14 @@ export function NoteWorkspace({ project }: { project: ProjectWithStats }) {
     updateNoteParagraph,
     setNoteParagraphArchived,
     deleteNoteParagraph,
+    showToast,
   } = useAppState();
 
   const [viewMode, setViewMode] = useState<NoteViewMode>('edit');
   const [expandAll, setExpandAll] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<NoteParagraph[]>([]);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [pendingFocus, setPendingFocus] = useState<{ id: string; cursor: 'start' | 'end' } | null>(
@@ -385,6 +538,7 @@ export function NoteWorkspace({ project }: { project: ProjectWithStats }) {
   const autoInitRef = useRef<string | null>(null);
   const suppressAutoAppendForIdRef = useRef<string | null>(null);
   const creatingFallbackRef = useRef(false);
+  const searchReqSeqRef = useRef(0);
 
   const isReady = loadedProjectId === project.id;
   const isSearching = searchQuery.trim().length > 0;
@@ -394,13 +548,46 @@ export function NoteWorkspace({ project }: { project: ProjectWithStats }) {
   const lineHeightPx = NOTE_LINE_HEIGHT_BY_SCALE[settings.uiFontSize] ?? 22;
   const collapseThresholdPx = lineHeightPx * NOTE_COLLAPSE_MAX_LINES + 4;
 
-  const visibleParagraphs = useMemo(
-    () =>
-      isReady
-        ? filterAndSortNoteParagraphs(activeParagraphs, searchQuery, effectiveShowArchived)
-        : [],
-    [isReady, activeParagraphs, searchQuery, effectiveShowArchived],
-  );
+  // Synchronous derived list when not searching (eliminates async IPC flicker after edits)
+  const syncVisibleParagraphs = useMemo(() => {
+    if (!isReady) return [];
+    const active = activeParagraphs.filter(
+      (p) => p.deletedAt === null && (effectiveShowArchived || !p.isArchived),
+    );
+    const unarchived = active.filter((p) => !p.isArchived);
+    const archived = active.filter((p) => p.isArchived);
+    return [...unarchived, ...archived];
+  }, [isReady, activeParagraphs, effectiveShowArchived]);
+
+  useEffect(() => {
+    if (!isReady || !isSearching) {
+      searchReqSeqRef.current += 1;
+      if (!isSearching) {
+        setSearchResults([]);
+      }
+      return;
+    }
+    const runQuery = () => {
+      const reqSeq = ++searchReqSeqRef.current;
+      void platform.storage
+        .searchProjectNotes(project.id, searchQuery, effectiveShowArchived)
+        .then((rows) => {
+          if (searchReqSeqRef.current === reqSeq) {
+            setSearchResults(rows);
+          }
+        })
+        .catch(() => {
+          // Ignore transient errors during project switch
+        });
+    };
+    const timer = window.setTimeout(runQuery, 60);
+    return () => {
+      window.clearTimeout(timer);
+      searchReqSeqRef.current += 1;
+    };
+  }, [isReady, isSearching, platform, project.id, activeParagraphs, searchQuery, effectiveShowArchived]);
+
+  const visibleParagraphs = isSearching ? searchResults : syncVisibleParagraphs;
 
   const archivedCount = useMemo(
     () => (isReady ? activeParagraphs.filter((p) => p.deletedAt === null && p.isArchived).length : 0),
@@ -428,7 +615,7 @@ export function NoteWorkspace({ project }: { project: ProjectWithStats }) {
     el.focus();
     const pos = pendingFocus.cursor === 'start' ? 0 : el.value.length;
     el.setSelectionRange(pos, pos);
-    autoResizeNoteTextarea(el, lineHeightPx);
+    autoResizeNoteTextarea(el, lineHeightPx, { keepCaretVisible: true });
     setPendingFocus(null);
   }, [pendingFocus, expandedIds, expandAll, focusedId, activeParagraphs, viewMode, lineHeightPx]);
 
@@ -631,9 +818,8 @@ export function NoteWorkspace({ project }: { project: ProjectWithStats }) {
                   setFocusedId(id);
                   setPendingFocus({ id, cursor: 'end' });
                 }}
-                onCommitChange={(id, content) => {
-                  void updateNoteParagraph(id, content);
-                }}
+                onCommitChange={(id, content) => updateNoteParagraph(id, content)}
+                onNotify={showToast}
                 onSplitParagraph={(id, before, after) => {
                   suppressAutoAppendForIdRef.current = id;
                   markExpanded(id);

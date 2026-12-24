@@ -127,19 +127,19 @@ export function ImageLightboxModal() {
         >
           <Copy size={15} />
         </button>
-        <button
-          type="button"
-          className="icon-btn sm danger"
-          style={{ color: '#fecaca' }}
-          title="删除该图片备注"
-          onClick={() => {
-            if (window.confirm(`确定移除图片备注「${current.fileName}」吗？`)) {
+        {current.deletedAt === null && (
+          <button
+            type="button"
+            className="icon-btn sm danger"
+            style={{ color: '#fecaca' }}
+            title="移入回收站（可在回收站恢复或彻底删除）"
+            onClick={() => {
               void deleteAttachment(current.id);
-            }
-          }}
-        >
-          <Trash2 size={15} />
-        </button>
+            }}
+          >
+            <Trash2 size={15} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn sm"

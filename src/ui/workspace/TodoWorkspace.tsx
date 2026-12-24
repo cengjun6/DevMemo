@@ -14,17 +14,27 @@ import {
 import {
   MAX_TODO_DEPTH,
   formatTimestamp,
+  type GroupedTodoTree,
   type ProjectWithStats,
+  type TodoSearchResult,
   type TodoTreeNode,
 } from '../../domain/models/types';
 import type { IPlatformAdapter } from '../../domain/ports/adapters';
-import { searchTodoTree } from '../../domain/services/searchEngine';
-import { buildTodoTree } from '../../domain/services/todoTreeEngine';
 import { useAppState } from '../context/AppStateContext';
 import { usePlatform } from '../context/PlatformContext';
 import { WorkspaceTopBar } from './WorkspaceTopBar';
 
 const IMAGE_FILE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+const FILE_IMG_IN_HTML_RE = /<img[^>]+src\s*=\s*["']?file:\/\//i;
+const EMPTY_GROUPED_TREE: GroupedTodoTree = {
+  incomplete: [],
+  completed: [],
+  showCompletedDivider: false,
+  completedRootCount: 0,
+  totalCount: 0,
+  incompleteCount: 0,
+  completedCount: 0,
+};
 
 interface PastedImagePayload {
   fileName: string;
@@ -67,9 +77,9 @@ function inferImageMimeType(file: File): string {
 /**
  * 统一从剪贴板提取粘贴图片：
  * 1. 优先扫描 clipboardData.items 与 clipboardData.files；
- * 2. 若未扫到文件，同步调用 hasClipboardImageSync() 并结合纯文本为空判定；
- *    命中原生位图（微信/QQ 截图）时立即阻止默认粘贴并异步调用 readClipboardImage()。
- * 普通文字粘贴绝不拦截。
+ * 2. 若未扫到文件，结合纯文本与 HTML 中是否含 file:// 图片判定；
+ *    在允许与纯文本共存、纯文本为空或含 file:// 图片时异步调用 readClipboardImage()。
+ * 普通纯文本粘贴绝不拦截。
  */
 async function extractPastedImages(
   e: React.ClipboardEvent,
@@ -116,16 +126,55 @@ async function extractPastedImages(
         data: new Uint8Array(arrayBuf),
       });
     }
+
+    // 2-3: WebView2 may synthesize an inflated image.png from CF_DIB even when
+    // the clipboard holds a smaller original file or compressed JPG/WebP/PNG.
+    const rawHtmlCheck = clipboardData?.getData('text/html') ?? '';
+    const hasFileHtml = FILE_IMG_IN_HTML_RE.test(rawHtmlCheck);
+    const isSingleSyntheticPng =
+      files.length === 1 &&
+      payloads[0].mimeType === 'image/png' &&
+      (!files[0].name ||
+        files[0].name.trim() === '' ||
+        files[0].name.trim().toLowerCase() === 'image.png');
+    if (isSingleSyntheticPng || hasFileHtml) {
+      try {
+        const nativeImg = await platform.attachments.readClipboardImage();
+        if (nativeImg && nativeImg.data.byteLength > 0) {
+          const webBytes = payloads[0].data.byteLength;
+          const isNativeOriginal =
+            nativeImg.mimeType !== 'image/png' ||
+            (nativeImg.fileName.trim().toLowerCase() !== 'image.png' &&
+              !nativeImg.fileName.trim().toLowerCase().startsWith('clipboard-'));
+          if (isNativeOriginal || nativeImg.data.byteLength < webBytes) {
+            return [
+              {
+                fileName: nativeImg.fileName,
+                mimeType: nativeImg.mimeType,
+                data: nativeImg.data,
+              },
+            ];
+          }
+        }
+      } catch {
+        // Fall back gracefully to browser File payload
+      }
+    }
+
     return payloads;
   }
 
   // Fallback for Windows WeChat / QQ screenshots where DataTransfer items are empty
   const rawPlainText = clipboardData?.getData('text/plain') ?? '';
   const meaningfulText = rawPlainText.replace(/\uFFFC/g, '').trim();
-  const hasNativeImg = platform.attachments.hasClipboardImageSync();
-  if (hasNativeImg && (allowWithPlainText || meaningfulText.length === 0)) {
-    e.preventDefault();
-    e.stopPropagation();
+  const rawHtml = clipboardData?.getData('text/html') ?? '';
+  const hasFileImgInHtml = FILE_IMG_IN_HTML_RE.test(rawHtml);
+
+  if (allowWithPlainText || meaningfulText.length === 0 || hasFileImgInHtml) {
+    if (meaningfulText.length === 0 || hasFileImgInHtml) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     const nativeImg = await platform.attachments.readClipboardImage();
     if (nativeImg && nativeImg.data.byteLength > 0) {
       return [
@@ -486,12 +535,10 @@ function TodoNodeRow({
                   <button
                     type="button"
                     className="att-remove-btn"
-                    title="移除该图片备注"
+                    title="移入回收站（可在回收站恢复或彻底删除）"
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (window.confirm(`移除图片备注「${att.fileName}」？`)) {
-                        void deleteAttachment(att.id);
-                      }
+                      void deleteAttachment(att.id);
                     }}
                   >
                     <X size={11} />
@@ -670,11 +717,15 @@ export function TodoWorkspace({ project }: { project: ProjectWithStats }) {
   const [newTodoText, setNewTodoText] = useState('');
   const [pendingRootImages, setPendingRootImages] = useState<PendingDraftImage[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [todoTree, setTodoTree] = useState<GroupedTodoTree>(EMPTY_GROUPED_TREE);
+  const [searchResult, setSearchResult] = useState<TodoSearchResult | null>(null);
   const [completedExpanded, setCompletedExpanded] = useState(true);
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [editingTodoId, setEditingTodoId] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingRootImagesRef = useRef<PendingDraftImage[]>([]);
+  const treeReqSeqRef = useRef(0);
+  const searchReqSeqRef = useRef(0);
   pendingRootImagesRef.current = pendingRootImages;
 
   useEffect(() => {
@@ -692,37 +743,74 @@ export function TodoWorkspace({ project }: { project: ProjectWithStats }) {
   const isReady = loadedProjectId === project.id;
   const isSearching = searchQuery.trim().length > 0;
 
-  const grouped = useMemo(
-    () =>
-      buildTodoTree(
-        isReady ? activeTodos : [],
-        isReady ? activeAttachments : [],
-        {
-          incompleteSort: settings.todoIncompleteSort,
-          completedSort: settings.todoCompletedSort,
-        },
-      ),
-    [
-      isReady,
-      activeTodos,
-      activeAttachments,
-      settings.todoIncompleteSort,
-      settings.todoCompletedSort,
-    ],
+  useEffect(() => {
+    if (!isReady) {
+      treeReqSeqRef.current += 1;
+      setTodoTree(EMPTY_GROUPED_TREE);
+      return;
+    }
+    const reqSeq = ++treeReqSeqRef.current;
+    void platform.storage
+      .getProjectTodoTree(project.id)
+      .then((nextTree) => {
+        if (treeReqSeqRef.current === reqSeq) {
+          setTodoTree(nextTree);
+        }
+      })
+      .catch(() => {
+        // Ignore transient errors during project switch
+      });
+  }, [
+    isReady,
+    platform,
+    project.id,
+    activeTodos,
+    activeAttachments,
+    settings.todoIncompleteSort,
+    settings.todoCompletedSort,
+  ]);
+
+  useEffect(() => {
+    const trimmedQuery = searchQuery.trim();
+    if (!isReady || !trimmedQuery) {
+      searchReqSeqRef.current += 1;
+      setSearchResult(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const reqSeq = ++searchReqSeqRef.current;
+      void platform.storage
+        .searchProjectTodos(project.id, trimmedQuery)
+        .then((nextResult) => {
+          if (searchReqSeqRef.current === reqSeq) {
+            setSearchResult(nextResult);
+          }
+        })
+        .catch(() => {
+          // Ignore transient errors during project switch
+        });
+    }, 60);
+    return () => {
+      window.clearTimeout(timer);
+      searchReqSeqRef.current += 1;
+    };
+  }, [
+    isReady,
+    platform,
+    project.id,
+    searchQuery,
+    activeTodos,
+    activeAttachments,
+    settings.todoIncompleteSort,
+    settings.todoCompletedSort,
+  ]);
+
+  const matchedTodoIdSet = useMemo(
+    () => (searchResult ? new Set(searchResult.matchedTodoIds) : null),
+    [searchResult],
   );
 
-  const searchResult = useMemo(
-    () =>
-      isSearching
-        ? searchTodoTree(
-            isReady ? activeTodos : [],
-            isReady ? activeAttachments : [],
-            searchQuery,
-          )
-        : null,
-    [isSearching, isReady, activeTodos, activeAttachments, searchQuery],
-  );
-
+  const grouped = todoTree;
   const displayIncomplete = searchResult ? searchResult.incomplete : grouped.incomplete;
   const displayCompleted = searchResult ? searchResult.completed : grouped.completed;
   const showCompletedDivider = searchResult
@@ -914,7 +1002,7 @@ export function TodoWorkspace({ project }: { project: ProjectWithStats }) {
                   collapsedMap={collapsedMap}
                   isSearching={isSearching}
                   searchQuery={searchQuery}
-                  matchedTodoIds={searchResult?.matchedTodoIds ?? null}
+                  matchedTodoIds={matchedTodoIdSet}
                   onToggleCollapse={handleToggleCollapse}
                   onResetCollapse={handleResetCollapse}
                   defaultCollapsedWhenCompleted={false}
@@ -961,7 +1049,7 @@ export function TodoWorkspace({ project }: { project: ProjectWithStats }) {
                         collapsedMap={collapsedMap}
                         isSearching={isSearching}
                         searchQuery={searchQuery}
-                        matchedTodoIds={searchResult?.matchedTodoIds ?? null}
+                        matchedTodoIds={matchedTodoIdSet}
                         onToggleCollapse={handleToggleCollapse}
                         onResetCollapse={handleResetCollapse}
                         defaultCollapsedWhenCompleted={true}

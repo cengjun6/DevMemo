@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "DevMemo main & detached window minimal permissions",
+  "windows": ["main", "detached"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-theme",
+    "core:window:allow-set-title",
+    "core:window:allow-set-focus",
+    "core:window:allow-unminimize",
+    "core:window:allow-close",
+    "dialog:default"
+  ]
+}

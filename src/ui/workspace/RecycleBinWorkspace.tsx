@@ -5,16 +5,18 @@ import {
   CheckSquare,
   FileText,
   Folder,
+  Image as ImageIcon,
   LogOut,
   RotateCcw,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
-import { formatTimestamp } from '../../domain/models/types';
+import { formatFileSize, formatTimestamp } from '../../domain/models/types';
 import { useAppState } from '../context/AppStateContext';
+import { usePlatform } from '../context/PlatformContext';
 
-export type RecycleBinCategory = 'all' | 'projects' | 'todos' | 'notes';
+export type RecycleBinCategory = 'all' | 'projects' | 'todos' | 'notes' | 'attachments';
 
 export interface RecycleBinFilter {
   category: RecycleBinCategory;
@@ -97,9 +99,11 @@ const CATEGORY_LABELS: Record<RecycleBinCategory, string> = {
   projects: '已删除的项目',
   todos: '已删除的待办',
   notes: '已删除的笔记',
+  attachments: '已删除的图片',
 };
 
 export function RecycleBinWorkspace({ filter }: { filter: RecycleBinFilter }) {
+  const platform = usePlatform();
   const {
     recycleBin,
     recycleBinCount,
@@ -107,10 +111,13 @@ export function RecycleBinWorkspace({ filter }: { filter: RecycleBinFilter }) {
     restoreProject,
     restoreTodo,
     restoreNoteParagraph,
+    restoreAttachment,
     purgeProject,
     purgeTodo,
     purgeNoteParagraph,
+    purgeAttachment,
     emptyRecycleBin,
+    openLightbox,
   } = useAppState();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -124,6 +131,7 @@ export function RecycleBinWorkspace({ filter }: { filter: RecycleBinFilter }) {
     const showProjects = filter.projectId === null && (filter.category === 'all' || filter.category === 'projects');
     const showTodos = filter.category === 'all' || filter.category === 'todos';
     const showNotes = filter.category === 'all' || filter.category === 'notes';
+    const showAttachments = filter.category === 'all' || filter.category === 'attachments';
 
     const projects = showProjects
       ? recycleBin.projects.filter((entry) => {
@@ -157,11 +165,24 @@ export function RecycleBinWorkspace({ filter }: { filter: RecycleBinFilter }) {
         })
       : [];
 
+    const attachments = showAttachments
+      ? recycleBin.attachments.filter((entry) => {
+          if (filter.projectId && entry.attachment.projectId !== filter.projectId) return false;
+          if (!normalizedQuery) return true;
+          return (
+            entry.attachment.fileName.toLowerCase().includes(normalizedQuery) ||
+            entry.projectTitle.toLowerCase().includes(normalizedQuery) ||
+            entry.todoContent.toLowerCase().includes(normalizedQuery)
+          );
+        })
+      : [];
+
     return {
       projects,
       todos,
       notes,
-      total: projects.length + todos.length + notes.length,
+      attachments,
+      total: projects.length + todos.length + notes.length + attachments.length,
     };
   }, [recycleBin, filter, normalizedQuery]);
 
@@ -171,8 +192,10 @@ export function RecycleBinWorkspace({ filter }: { filter: RecycleBinFilter }) {
     if (fromTodo) return fromTodo.projectTitle;
     const fromNote = recycleBin.notes.find((n) => n.paragraph.projectId === filter.projectId);
     if (fromNote) return fromNote.projectTitle;
+    const fromAtt = recycleBin.attachments.find((a) => a.attachment.projectId === filter.projectId);
+    if (fromAtt) return fromAtt.projectTitle;
     return null;
-  }, [filter.projectId, recycleBin.todos, recycleBin.notes]);
+  }, [filter.projectId, recycleBin.todos, recycleBin.notes, recycleBin.attachments]);
 
   const headerTitle = activeProjectFilterName
     ? `${activeProjectFilterName} · ${CATEGORY_LABELS[filter.category]}`
@@ -217,7 +240,7 @@ export function RecycleBinWorkspace({ filter }: { filter: RecycleBinFilter }) {
               onClick={() =>
                 setConfirmState({
                   title: '清空回收站',
-                  description: `即将彻底删除回收站内的全部 ${recycleBinCount} 条记录及其关联图片附件文件，此操作不可恢复。确定继续吗？`,
+                  description: `即将彻底删除回收站内的全部 ${recycleBinCount} 条记录（含 ${recycleBin.attachments.length} 张独立已删除图片附件）及关联物理图片文件，此操作不可恢复。确定继续吗？`,
                   confirmLabel: '确认清空',
                   onConfirm: () => emptyRecycleBin(),
                 })
@@ -445,6 +468,80 @@ export function RecycleBinWorkspace({ filter }: { filter: RecycleBinFilter }) {
                               description: '即将彻底删除该笔记段落，此操作不可恢复。确定继续吗？',
                               confirmLabel: '彻底删除',
                               onConfirm: () => purgeNoteParagraph(entry.paragraph.id),
+                            })
+                          }
+                        >
+                          <Trash2 size={13} />
+                          <span>彻底删除</span>
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {filtered.attachments.length > 0 && (
+              <section className="recycle-group">
+                <div className="recycle-group-header">
+                  <ImageIcon size={14} />
+                  <span>已删除的图片附件（现有项目）</span>
+                  <span className="recycle-group-count">{filtered.attachments.length}</span>
+                </div>
+                <div className="recycle-card-list">
+                  {filtered.attachments.map((entry) => (
+                    <article key={entry.attachment.id} className="recycle-card recycle-att-card">
+                      <button
+                        type="button"
+                        className="recycle-att-thumb-btn"
+                        title="点击放大预览"
+                        onClick={() => openLightbox([entry.attachment], 0)}
+                      >
+                        <img
+                          src={platform.attachments.resolveDisplayUrl(entry.attachment.relativePath)}
+                          alt={entry.attachment.fileName}
+                          loading="lazy"
+                        />
+                      </button>
+                      <div className="recycle-card-main">
+                        <div className="recycle-card-title-row">
+                          <span className="badge badge-neutral">{entry.projectTitle}</span>
+                          {entry.todoDeleted && (
+                            <span className="badge badge-neutral">所属待办已删</span>
+                          )}
+                        </div>
+                        <div className="recycle-card-content">{entry.attachment.fileName}</div>
+                        <div className="recycle-card-meta">
+                          <span>{formatFileSize(entry.attachment.fileSize)}</span>
+                          {entry.todoContent && (
+                            <span>所属待办：{entry.todoContent.slice(0, 48)}</span>
+                          )}
+                          <span>删除于 {formatTimestamp(entry.deletedAt)}</span>
+                        </div>
+                      </div>
+                      <div className="recycle-card-actions">
+                        <button
+                          type="button"
+                          className="btn btn-compact"
+                          onClick={() => void restoreAttachment(entry.attachment.id)}
+                          title={
+                            entry.todoDeleted
+                              ? '所属待办已被删除，请先恢复对应待办'
+                              : '恢复图片到原待办'
+                          }
+                        >
+                          <RotateCcw size={13} />
+                          <span>恢复</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-compact btn-danger-outline"
+                          onClick={() =>
+                            setConfirmState({
+                              title: '彻底删除图片附件',
+                              description: `即将彻底删除图片「${entry.attachment.fileName}」及本地物理文件，此操作不可恢复。确定继续吗？`,
+                              confirmLabel: '彻底删除',
+                              onConfirm: () => purgeAttachment(entry.attachment.id),
                             })
                           }
                         >

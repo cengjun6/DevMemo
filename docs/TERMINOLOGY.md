@@ -1,6 +1,6 @@
 # DevMemo（开发备忘录）标准术语库（独立对照副本）
 
-> 版本：`version_1.0.0-a`  
+> 版本：`version_1.1.0-b`  
 > 用途：统一界面区域、交互控件、数据模型、业务能力与架构模块的标准称谓，作为需求沟通、设计文档与代码实现的唯一术语基准。本文档为高层开发文档 [`highlevel.md`](./highlevel.md) 中「标准术语库」章节的独立对照副本。
 
 ---
@@ -9,7 +9,7 @@
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│            主窗口外壳 (AppShell) — 窗口标题：DevMemo · 开发备忘录 version_1.0.0-a │
+│            主窗口外壳 (AppShell) — 窗口标题：DevMemo · 开发备忘录 version_1.1.0-b │
 ├──────────────────────────┬┬────────────────────────────────────────────────┤
 │ 左侧项目导航栏            ││ 右侧主工作区 (WorkspacePane)                    │
 │ (SidebarPane)            ││ ┌────────────────────────────────────────────┐ │
@@ -21,16 +21,16 @@
 │ │ 项目列表滚动区        │ ││ ├────────────────────────────────────────────┤ │
 │ │ (ProjectList)        │ ││ │                                            │ │
 │ │ · 项目卡片            │ ││ │   待办视图：待办树内容区 (TodoTreeArea)     │ │
-│ │   - 置顶标识 + 标题   │ ││ │     · 未完成待办区 / 已完成动态分隔线       │ │
+│ │   - 拖拽/置顶标识+标题│ ││ │     · 未完成待办区 / 已完成动态分隔线       │ │
 │ │   - 双维统计徽标      │ ││ │     · 待办行(复选框/正文/时间戳/操作按钮组)  │ │
 │ │   - 单行省略简介      │ ││ │     · 底部待办输入坞 (TodoComposerDock,54px)│ │
 │ │   (悬停弹简介浮窗；   │ ││ │                                            │ │
-│ │    0.1s按住流畅拖拽； │ ││ │   笔记视图：笔记一体化画布 (NoteEditorSheet)│ │
-│ │    右键独立小窗打开)  │ ││ │     · 笔记段落行 (归档/删除/末行失焦续行)   │ │
+│ │    0.3s长按/拖拽标识；│ ││ │   笔记视图：笔记一体化画布 (NoteEditorSheet)│ │
+│ │    右键独立小窗打开)  │ ││ │     · 笔记段落行 (复制/归档/删除/续行)      │ │
 │ ├──────────────────────┤ ││ │     · 段落浅灰分隔线 (ParagraphDivider)     │ │
 │ │ 导航栏底区 (54px)     │ ││ │                                            │ │
 │ │ · 个人资料入口        │ ││ │   回收站模式：回收站工作区（全局黑白视觉）   │ │
-│ │ · 回收站按钮 + 设置   │ ││ │     · 已删项目 / 现有项目已删待办与笔记     │ │
+│ │ · 回收站按钮 + 设置   │ ││ │     · 已删项目/待办/笔记/图片附件(二次确认) │ │
 │ └──────────────────────┘ ││ └────────────────────────────────────────────┘ │
 └──────────────────────────┴┴────────────────────────────────────────────────┘
                            ▲
@@ -50,13 +50,13 @@
 
 | 位置 | 标准中文术语 | 英文 / 代码标识 | 所属文件 | 功能与外观定义 |
 | :--- | :--- | :--- | :--- | :--- |
-| 应用最外层容器 | **主窗口外壳** | `AppShell` / `.app-shell` | `MainLayout.tsx` | 铺满整个 Electron 窗口，无外边距，底层同图层平铺 |
-| 窗口标题栏、侧栏与设置页 | **应用品牌图标** | `BrandMarkIcon` / `.brand-mark.has-icon` | `assets/icons/windows/` / `Sidebar.tsx` / `SettingsModal.tsx` | 统一收归仓库内的全平台图标资产，覆盖主程序/安装器/卸载器 PE 图标、窗口任务栏、Favicon、侧栏与设置页品牌展示 |
-| 窗口标题栏与侧栏品牌旁 | **版本号标识** | `AppVersionBadge` / `APP_VERSION` / `.brand-version` | `types.ts` / `main.ts` / `Sidebar.tsx` | 窗口标题软件名右侧显示 `version_1.0.0-a`，侧栏品牌旁展示紧凑版本胶囊 `v1.0.0-a` |
+| 应用最外层容器 | **主窗口外壳** | `AppShell` / `.app-shell` | `MainLayout.tsx` | 铺满整个 Tauri 2 WebView2 窗口，无外边距，底层同图层平铺 |
+| 窗口标题栏、侧栏与设置页 | **应用品牌图标** | `BrandMarkIcon` / `.brand-mark.has-icon` | `src-tauri/icons/` / `Sidebar.tsx` / `SettingsModal.tsx` | 统一收归仓库内的全平台图标资产，覆盖主程序/安装包 PE 图标、窗口任务栏、Favicon、侧栏与设置页品牌展示 |
+| 窗口标题栏与侧栏品牌旁 | **版本号标识** | `AppVersionBadge` / `APP_VERSION` / `.brand-version` | `types.ts` / `tauri.conf.json` / `Sidebar.tsx` | 窗口标题软件名右侧显示 `version_1.1.0-b`，侧栏品牌旁展示紧凑版本胶囊 `v1.1.0-b` |
 | 窗口左侧区域 | **左侧项目导航栏** | `SidebarPane` / `.pane-left` | `MainLayout.tsx` / `Sidebar.tsx` | 宽度限幅 `25% ~ 33.3%`，与右侧同图层贴合，无浮起阴影与圆角；顶区 `88px`、底区 `54px` 与右侧严丝合缝对齐 |
 | 左右两栏之间 | **分栏分隔条** | `PaneSplitter` / `.splitter-gutter` | `MainLayout.tsx` | 细分隔线与拖拽热区，支持鼠标拖拽与键盘左右键微调栏宽 |
 | 窗口右侧区域 | **右侧主工作区** | `WorkspacePane` / `.pane-right` | `MainLayout.tsx` / `App.tsx` | 展示当前选中项目的待办视图、笔记视图，或回收站模式下的回收站工作区 |
-| 右键弹出的独立窗口 | **独立工作区小窗** | `DetachedWorkspaceWindow` / `.detached-shell` | `electron/main.ts` / `App.tsx` | 右键其他项目或视图切换器开启的独立编辑窗口（**全局最多 1 个**，再触发切换目标并置前），无侧栏，与主窗口经 IPC 实时双向同步 |
+| 右键弹出的独立窗口 | **独立工作区小窗** | `DetachedWorkspaceWindow` / `.detached-shell` | `src-tauri/src/window_mgr.rs` / `App.tsx` | 右键其他项目或视图切换器异步开启的独立编辑窗口（**全局最多 1 个**，再触发切换目标并置前，主窗关闭时自动联动关闭），无侧栏，与主窗口经 Tauri Event (`sync:dataChanged`) 实时双向同步 |
 
 ### 2.2 左侧项目导航栏（SidebarPane）
 
@@ -65,13 +65,14 @@
 | 左侧栏最顶部 | **导航栏顶区** | `SidebarHeader` / `.sidebar-header` | `Sidebar.tsx` | 总高严格 `88px`（与工作区双行顶栏齐平），包含品牌标识、版本号胶囊、`新建项目` 按钮及 `项目排序工具条` |
 | 顶区第一行右侧 | **新建项目按钮** | `CreateProjectButton` | `Sidebar.tsx` | 点击弹出 `新建项目弹窗`，新建统一项目（不再选模式） |
 | 顶区第二行 | **项目排序工具条** | `ProjectSortBar` / `.sort-row` | `Sidebar.tsx` | 包含排序方式下拉框（自定义排序 / 创建时间 / 更新时间 / 项目名称）与升降序切换按钮 |
-| 左侧栏中部滚动区 | **项目列表滚动区** | `ProjectList` / `.sidebar-list` | `Sidebar.tsx` | 纵向展示所有未删除项目；字号随设置三档缩放；置顶项目固定在上方，支持按住 **0.1 秒（100ms）** 拖拽调序与边缘自动滚动 |
-| 列表中单条项目 | **项目卡片** | `ProjectCard` / `.project-card` | `Sidebar.tsx` | 含项目标题、置顶图钉标识、双维统计徽标（待办+笔记）及下方单行省略简介 |
-| 项目卡片按住 0.1s 后 | **悬浮拖拽幽灵卡片** | `ProjectDragGhost` / `.project-card-drag-ghost` | `Sidebar.tsx` / `app.css` | 按住 `100ms`（6px 防误触容差）后经 Portal 渲染至顶层，通过 `requestAnimationFrame` + GPU `translate3d` 零重排跟手移动 |
+| 左侧栏中部滚动区 | **项目列表滚动区** | `ProjectList` / `.sidebar-list` | `Sidebar.tsx` | 纵向展示所有未删除项目；字号随设置三档缩放；置顶项目固定在上方且按 `pinned_at ASC`（先置顶靠前）排列不可拖拽，普通项目支持按住拖拽标识即刻拖拽或长按卡片 **0.3 秒（300ms）** 拖拽调序与边缘自动滚动 |
+| 列表中单条项目 | **项目卡片** | `ProjectCard` / `.project-card` | `Sidebar.tsx` | 含前导槽位（非置顶显示 **拖拽标识** `.project-drag-handle`，置顶转为 **置顶标识** `.project-pin-icon`）、项目标题、双维统计徽标与单行省略简介 |
+| 普通项目标题前 | **拖拽标识** | `ProjectDragHandle` / `.project-drag-handle` | `Sidebar.tsx` / `app.css` | 参考置顶标识置于非置顶项目标题前，按住即可立即开始拖拽排序；项目置顶后自动切换为不可拖拽的置顶标识 |
+| 项目卡片长按 0.3s 或按住拖拽标识后 | **悬浮拖拽幽灵卡片** | `ProjectDragGhost` / `.project-card-drag-ghost` | `Sidebar.tsx` / `app.css` | 长按卡片 `300ms`（6px 防误触容差）或按住拖拽标识后经 Portal 渲染至顶层，通过 `requestAnimationFrame` + GPU `translate3d` 零重排跟手移动 |
 | 拖拽中的原列表槽位 | **原位虚线占位槽 / 兄弟让位过渡** | `ProjectDragPlaceholder` / `.is-drag-placeholder` / `.is-drag-sibling` | `Sidebar.tsx` / `app.css` | 被拖拽卡片在原列表保持高度稳定的虚线占位框，同组兄弟卡片通过 `translate3d` 实时平滑让位 |
 | 项目名称下方小字 | **项目单行简介** | `ProjectCardDescription` / `.project-card-desc` | `Sidebar.tsx` | 项目名称下方单行小字，超长以省略号（`...`）截断 |
 | 鼠标悬停项目名称时右侧 | **项目简介浮窗** | `ProjectDescriptionPopover` / `.project-desc-popover` | `Sidebar.tsx` | 悬停项目名称时在项目卡片右侧弹出的主题统一小矩形窗口，展示完整简介（限 300 字） |
-| 项目卡片右键菜单 | **项目右键菜单** | `ProjectContextMenu` / `ContextMenu` | `Sidebar.tsx` / `ContextMenu.tsx` | 提供**独立窗口打开**（主窗口有选中项目且右键其他项目时）、置顶固定/取消置顶、编辑项目简介、重命名、导出（MD/JSON/HTML）、**删除（免确认直接移入回收站）** |
+| 项目卡片右键菜单 | **项目右键菜单** | `ProjectContextMenu` / `ContextMenu` | `Sidebar.tsx` / `ContextMenu.tsx` | 提供**独立窗口打开**（主窗口有选中项目且右键其他项目时）、置顶固定/取消置顶、编辑项目简介、重命名、**删除（免确认直接移入回收站）**；自 `v1.1.0-a` 起移除冗余的「导出为 MD/JSON/HTML」项 |
 | 左侧栏最底部 | **导航栏底区** | `SidebarFooter` / `.sidebar-footer` | `Sidebar.tsx` | 固定高度 `54px`（与 `底部待办输入坞` 默认单行态像素级等高）；左侧为 `个人资料入口`，右侧并排为 **`回收站按钮`** 与 `软件设置按钮` |
 | 导航栏底区设置旁 | **回收站按钮** | `RecycleBinToggleButton` / `.recycle-bin-btn` | `Sidebar.tsx` | 带已删项总数角标，点击切换进入/退出全局黑白 `回收站模式` |
 
@@ -109,7 +110,8 @@
 | 笔记工具按钮组第 4 钮 | **显示归档开关** | `NoteShowArchivedToggle` | `NoteWorkspace.tsx` | 位于「全部展开」右侧（默认关闭，切换项目重置）；开启后展示已归档段落，搜索框输入关键词时自动临时开启 |
 | 笔记中部唯一主框 | **笔记一体化画布** | `NoteEditorSheet` / `.note-editor-sheet` | `NoteWorkspace.tsx` | 单个连续矩形容器（类代码编辑器紧凑风格，无段落间留白卡片，无斑马纹交替底色）；字号与 2 行折叠高度随字体档位动态联动 |
 | 画布内按段划分的块 | **笔记段落行** | `NoteParagraphRow` / `.note-paragraph-row` | `NoteWorkspace.tsx` | 由 `Ctrl+Enter` 划分或末行失焦自动续建的逻辑段落，支持行内 `Enter` 换行、自动折行、归档与免确认移入回收站 |
-| 段落行右侧操作区 | **段落归档按钮** | `NoteArchiveButton` / `.note-action-btn` | `NoteWorkspace.tsx` | 位于删除按钮旁，一键归档或取消归档该段落，归档段落呈现微灰底与 `已归档` 胶囊标签 |
+| 段落行右侧操作区 | **段落复制按钮** | `NoteCopyButton` / `.note-action-group` | `NoteWorkspace.tsx` | 位于段落归档按钮左侧（三按钮紧凑排布、固定尾列宽 `--note-tail-width` 不挤压正文宽度），一键复制当前段落正文内容并短时切换勾号反馈 |
+| 段落行右侧操作区 | **段落归档按钮** | `NoteArchiveButton` / `.note-action-btn` | `NoteWorkspace.tsx` | 位于复制按钮右侧、删除按钮左侧，一键归档或取消归档该段落，归档段落呈现微灰底与 `已归档` 胶囊标签 |
 | 相邻段落行之间 | **段落浅灰分隔线** | `ParagraphDivider` | `NoteWorkspace.tsx` | 段落之间采用与全局统一的 1px 浅灰分隔线（`--border-subtle`），柔和界定不同时间戳的段落边界 |
 | 段落行右侧末尾 | **行尾时间戳 / 展开按钮** | `ParagraphTailMeta` / `.note-paragraph-tail` | `NoteWorkspace.tsx` | 展开态或 ≤2 行时显示创建时间戳；超过 2 行默认收起时隐藏时间戳并替换为单向「展开」按钮 |
 
@@ -118,11 +120,12 @@
 | 位置 | 标准中文术语 | 英文 / 代码标识 | 所属文件 | 功能与外观定义 |
 | :--- | :--- | :--- | :--- | :--- |
 | 点击导航栏底区回收站按钮 | **回收站模式** | `RecycleBinMode` / `data-recycle-bin="true"` | `App.tsx` / `Sidebar.tsx` / `RecycleBinWorkspace.tsx` | 全局色调转为纯正**黑白色**（`grayscale(100%)` + 中性灰变量覆写）；左侧显示分类与现有项目筛选，右侧展示回收站工作区 |
-| 回收站右侧主区域 | **回收站工作区** | `RecycleBinWorkspace` | `RecycleBinWorkspace.tsx` | 保持双行 `88px` 顶栏，按「已删除的项目」「已删除的待办（现有项目）」「已删除的笔记段落（现有项目）」分组展示，支持搜索、单项「恢复」、单项「彻底删除」（二次确认）与「清空回收站」（二次确认） |
+| 回收站右侧主区域 | **回收站工作区** | `RecycleBinWorkspace` | `RecycleBinWorkspace.tsx` | 保持双行 `88px` 顶栏，按「已删除的项目」「已删除的待办（现有项目）」「已删除的笔记段落（现有项目）」「已删除的图片附件（现有项目）」四类分组展示，支持搜索、缩略图预览、单项「恢复」、单项「彻底删除」（二次确认）与「清空回收站」（二次确认） |
 | 点击「新建项目」弹出 | **新建项目弹窗** | `CreateProjectModal` | `CreateProjectModal.tsx` | 填写项目标题与项目简介（限 300 字），不再区分模式 |
 | 右键「编辑项目简介」弹出 | **项目简介编辑弹窗** | `ProjectDescriptionModal` | `ProjectDescriptionModal.tsx` | 独立编辑与保存项目简介（限 300 字，带实时字数统计） |
 | 点击左下角齿轮弹出 | **软件设置弹窗** | `SettingsModal` | `SettingsModal.tsx` | 配置外观主题、**界面字体大小（小/中/大）**、**点击项目默认打开（始终待办/离开前的最后页面）**、待办排序、自动勾选父项、笔记悬停高亮、**全量数据打包导出/导入（`.zip`）**、存储路径查看及**软件更新检查入口** |
-| 软件设置弹窗底部 | **软件更新分区** | `SoftwareUpdateSection` / `.update-panel-card` | `SettingsModal.tsx` | 展示品牌图标、当前版本徽标、GitHub 仓库更新通道说明及**「检查版本更新」**按钮与状态反馈条 |
+| 软件设置弹窗底部 | **软件更新分区** | `SoftwareUpdateSection` / `.update-panel-card` | `SettingsModal.tsx` | 包含「启动时自动检测更新」开关、当前版本徽标、GitHub Releases 直检与更新日志展示、应用内带进度流式下载/取消及一键启动无损安装入口 |
+| 软件更新分区正下方 | **日志收集模式** | `DiagnosticLogCollectionSection` / `DiagnosticLogger` | `SettingsModal.tsx` / `platform/diagnostics.rs` | 位于自动检测更新下方；开启→复现→关闭期间采集前后端脱敏运行日志并落盘 `logs/devmemo-diagnostic-*.log`，关闭后提供「跳转 GitHub Issue 反馈」与「导出独立日志文件」双反馈途径 |
 | 点击左下角头像弹出 | **个人资料弹窗** | `ProfileModal` | `ProfileModal.tsx` | 管理本地开发者昵称与查看预留云同步状态 |
 | 点击图片缩略图弹出 | **图片灯箱** | `ImageLightboxModal` | `ImageLightboxModal.tsx` | 全屏查看大图、左右切换；支持在大图上**右键 → 复制图片**或按 `Ctrl+C` 经主进程写入系统剪贴板 |
 | 右下角悬浮提示 | **全局轻提示** | `ToastContainer` / `ToastItem` | `App.tsx` | 操作成功、错误、复制或移入回收站后的自动消失提示条 |
@@ -135,7 +138,7 @@
 | :--- | :--- | :--- | :--- |
 | **统一项目** | `Project` / `ProjectWithStats` | `projects` | 顶层容器；同一项目下同时包含待办树与笔记段落列表 |
 | **项目置顶状态** | `isPinned` / `pinnedAt` | `projects.is_pinned` / `pinned_at` | 控制项目在左侧列表顶部固定展示 |
-| **项目手动排序权重** | `manualOrder` | `projects.manual_order` | 记录 0.1s 按住拖拽后的自定义顺序，数值越小越靠前 |
+| **项目手动排序权重** | `manualOrder` | `projects.manual_order` | 记录普通项目拖拽后的自定义顺序（数值越小越靠前）；置顶项目固定按 `pinned_at ASC` 排序不受拖拽影响 |
 | **项目最后停留视图** | `lastTab` | `projects.last_tab` | 记录项目离开前的最后视图（`'todo'` / `'note'`），更新时不改 `updated_at` |
 | **项目简介** | `description` | `projects.description` | 项目背景说明，严格限制 300 字以内 |
 | **界面字体大小档位** | `FontSizeScale` (`small` / `medium` / `large`) | `app_settings['ui.font_size']` | 三档缩放项目列表滚动区与内容区字号（默认 `medium`），不影响顶底栏固定高度 |
@@ -145,15 +148,21 @@
 | **待办图片备注** | `TodoAttachment` | `todo_attachments` | 保存在 `data/attachments/<project_id>/` 的本地图片副本，支持原生剪贴板读/写图与 `devmemo-media://` 安全加载 |
 | **笔记段落** | `NoteParagraph` | `note_paragraphs` | 由 `Ctrl+Enter` 拆分或末行失焦新建的独立记录块，拥有不可变的 `created_at` 时间戳 |
 | **笔记段落归档** | `isArchived` / `archivedAt` | `note_paragraphs.is_archived` / `archived_at` | 标记归档以减少日常画布干扰，不改动原始 `created_at`；搜索时自动纳入 |
-| **全局搜索纯领域引擎** | `SearchEngine` | `src/domain/services/searchEngine.ts` | 纯函数实现：笔记搜索自动含已归档（未归档靠前、已归档靠后，同组按创建时间逆序）；待办搜索自动含已完成（未完成靠前、已完成靠后，同组按创建时间逆序） |
+| **全局搜索核心引擎** | `SearchEngine` / `core::search` | `src-tauri/src/core/search.rs` | 无头 Rust 纯函数实现（前端 60ms 防抖触发）：笔记搜索自动含已归档（未归档靠前、已归档靠后，同组按创建时间逆序）；待办搜索自动含已完成（未完成靠前、已完成靠后，同组按创建时间逆序） |
 | **单向单次展开** | `expandedParagraphIds` | 前端会话态（按项目隔离） | 长段落（>2 行）点击「展开」后仅展开不提供收起按钮，切换项目再切回恢复默认收起 |
 | **悬停段落高亮** | `noteHoverHighlight` | `app_settings['note.hover_highlight']` | 设置项开关（默认开启 `true`），控制鼠标悬停笔记段落时是否高亮背景 |
-| **统一项目导出** | `ExportService` / `ExportFormatter` | MD / JSON / HTML | 一次导出单个项目的全部待办事项（含图片）与笔记段落记录 |
-| **全量数据迁移备份包** | `BackupService` | `electron/storage/backupService.ts` | 零外部依赖 PKZIP 实现，将全量 `devmemo.db` + `attachments/` + `manifest.json` 打包为单个 `.zip` 跨设备迁移，导入前自动生成防误操作安全快照 |
-| **单向版本兼容守卫** | `VersionUtils` / `checkDataCompatibility` | `src/domain/services/versionUtils.ts` / `sqliteStore.ts` / `backupService.ts` / `DevMemoInstaller.cs` | 贯彻「**新版兼容旧版，旧版不兼容新版**」原则：纯领域语义化版本比较器，在安装器覆盖检测、SQLite `PRAGMA user_version` / `meta.schema_version` 打开、`.zip` 备份包导入三层拦截高版本降级 |
-| **安装版本清单** | `devmemo-version.json` | 安装根目录 | 记录 `appVersion`、`schemaVersion`、`installedAt`，供安装器准确判定全新安装、覆盖升级、同版修复与高版本降级拦截 |
-| **更新检查端口** | `IUpdateAdapter` / `UpdateCheckResult` | `src/domain/ports/adapters.ts` / `electron/main.ts` | 跨平台预留的软件更新检查契约（通道：`github`），当前返回结构化预留状态，为后续接入 GitHub Releases 自动下载更新铺路 |
-| **多窗口实时同步总线** | `sync:dataChanged` / `DataChangedEvent` | `electron/main.ts` / `AppStateContext.tsx` | 主进程在写操作后向其他存活窗口定向广播变更作用域，保证主窗口与唯一独立小窗状态实时一致 |
-| **一键安装包** | `DevMemoInstaller` | `installer/DevMemoInstaller.cs` / `scripts/build-installer.mjs` | 基于 `.NET Framework 4.x` 64 位 `csc.exe` 编译的自解压图形化安装程序，默认安装至 `C:\Program Files\DevMemo`、浏览目录自动追加 `\DevMemo`、按需 UAC 提权、四态版本检测与防降级拦截、自动终止旧进程、**严格保留本地 `data/` 目录**、释放 `Uninstall.exe` 并注册 Windows 卸载项与快捷方式（支持 HKLM → HKCU 注册表回退） |
-| **独立卸载程序** | `DevMemoUninstaller` / `Uninstall.exe` | `installer/DevMemoUninstaller.cs` | 随安装包释放至安装根目录并接入 Windows「应用和功能」与开始菜单，支持图形化与静默（`/S`）双模式、按需 UAC 提权、**默认保留本地数据**（可选 `/PURGE_DATA` 复选框彻底删除）及退出后延迟自删除 |
-| **平台抽象端口** | `IPlatformAdapter` | `src/domain/ports/adapters.ts` | 隔离 Electron / Web / iOS 宿主能力的统一接口契约（含存储、附件、剪贴板、备份、窗口与 `updater` 更新端口） |
+| **无头 Rust 业务核心** | `Headless Rust Core` | `src-tauri/src/core/` | 零 Tauri UI 依赖的纯 Rust 领域模块（模型、版本守卫、三级待办树、项目排序、全局搜索），负责全部核心业务规则并直通未来 Tauri 2 Mobile 跨端复用 |
+| **端到端类型安全契约** | `tauri-specta` / `bindings.ts` | `src-tauri/src/commands/` / `src/platform/tauri/bindings.ts` | 由 Rust `#[specta::specta]` Command 签名自动生成前端 TypeScript 类型与调用桩（44 个命令，禁用 `bigint`），编译期消除前后端 IPC 字段漂移 |
+| **原生 SQLite WAL 存储** | `SqliteStore` / `rusqlite` WAL | `src-tauri/src/storage/sqlite.rs` | 内置静态编译 SQLite 3，启用 `journal_mode=WAL` + `synchronous=NORMAL` + `foreign_keys=ON`，按需原位直开老库并在应用退出（`RunEvent::Exit`）时执行 `PRAGMA wal_checkpoint(TRUNCATE)` |
+| **WebView2 同级缓存隔离** | `WebView2 Data Dir` / `.webview2` | `src-tauri/src/storage/paths.rs` | 将 WebView2 运行时缓存显式置于与 `data/` 同级的 `.webview2/` 目录（严禁写入 `data/`，失败自动回退临时目录），避免终端防护拦截 `%LOCALAPPDATA%` 导致白屏，且卸载时自动清理 |
+| **遗留数据自动迁移** | `LegacyDataMigration` | `src-tauri/src/storage/paths.rs` | 当应用回退至 `%APPDATA%\com.devmemo.app\data` 且该目录尚无数据库时，自动检测并无损整份复制旧版 Electron 回退目录 `%APPDATA%\dev-memo\data`（不删源目录） |
+| **自定义媒体安全协议** | `devmemo-media` | `src-tauri/src/media_protocol.rs` | 兼容 Windows WebView2 的 `http://devmemo-media.localhost/<rel>` 与 `devmemo-media://localhost/<rel>`，强制 `canonicalize` 防路径穿越，零拷贝响应本地图片附件 |
+| **原生剪贴板图片桥接** | `NativeClipboard` / `clipboard-win` | `src-tauri/src/clipboard_win.rs` | 异步支持读取 Windows 剪贴板 `CF_DIB`/`CF_DIBV5`（微信/QQ 截图）、`CF_HDROP` 与 `HTML Format` 本地图片并转码 PNG 落盘，以及将本地附件按 DIB 写回系统剪贴板 |
+| **WAL 热快照全量备份引擎** | `BackupService` / `VACUUM INTO` | `src-tauri/src/storage/backup.rs` | 导出前先执行 `VACUUM INTO` 生成 WAL 事务完全一致的单一静态快照并流式打为 `.zip`；导入执行五重校验（含单向防降级与 Zip Slip 防护）、替换前自动备份及异常自动回滚（自 `v1.1.0-a` 起取代旧单项目导出） |
+| **单向版本兼容守卫** | `core::version` / `check_data_compatibility` | `src-tauri/src/core/version.rs` / `sqlite.rs` / `backup.rs` / `hooks.nsh` | 贯彻「**新版兼容旧版，旧版不兼容新版**」原则：语义化版本比较器，在 NSIS 安装器覆盖检测、SQLite `PRAGMA user_version` / `meta.schema_version` 打开、`.zip` 备份包导入三层统一拦截高版本降级 |
+| **安装版本清单** | `devmemo-version.json` | 安装根目录 | 记录 `appVersion`、`schemaVersion`、`runtime`（`"tauri2"`）与 `installedAt`，供安装器准确判定全新安装、覆盖升级、同版修复与高版本降级拦截 |
+| **更新检查与下载端口** | `IUpdateAdapter` / `platform::updater` | `src/domain/ports/adapters.ts` / `src-tauri/src/platform/updater.rs` | 基于 Windows 原生 WinHTTP 的 GitHub Releases 自动检测、流式带进度下载、`MZ` 头校验安装与 `ShellExecuteW` 外链端口 |
+| **诊断日志收集器** | `IDiagnosticsAdapter` / `DiagnosticLogger` | `src/domain/ports/adapters.ts` / `src-tauri/src/platform/diagnostics.rs` | 线程安全的前后端脱敏运行日志收集器（5000 条上限、自动脱敏用户目录名），关闭后落盘 `.log` 并生成预填 GitHub Issue 链接与独立导出能力 |
+| **多窗口实时同步总线** | `sync:dataChanged` / `DataChangedEvent` | `src-tauri/src/window_mgr.rs` / `AppStateContext.tsx` | 后端写操作后携带 `originWindowLabel` 通过 Tauri Event 广播变更作用域，接收窗口按标签过滤防回环并静默刷新，保证主窗口与唯一独立小窗状态实时一致 |
+| **官方 NSIS 安装包与 Hook** | `Tauri NSIS` / `NSIS_HOOK_*` | `src-tauri/tauri.conf.json` / `src-tauri/installer/hooks.nsh` | Tauri 2 官方 NSIS 安装与卸载体系（3.99 MiB，含自动生成的 `uninstall.exe`）：覆盖 WebView2 Runtime 引导、目录自动补 `\DevMemo`、四态防降级硬阻断（退出码 `3`）、**`v1.0.0-a` Electron 旧文件精准白名单清理且绝不触碰 `data/`**、卸载自动清 `.webview2` 且**默认 100% 保留 `data/`**（仅 `/PURGE_DATA` 或二次确认时删除） |
+| **平台抽象端口** | `IPlatformAdapter` | `src/domain/ports/adapters.ts` / `src/platform/tauri/tauriAdapter.ts` | 隔离 Tauri 桌面 / 移动端宿主能力的统一接口契约（含存储、附件、异步剪贴板、全量备份、窗口与 `updater` 更新端口） |
